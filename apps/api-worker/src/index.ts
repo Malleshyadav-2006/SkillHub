@@ -315,7 +315,73 @@ app.get("/v1/stats", async (c) => {
   return c.json(stats);
 });
 
-// Supports both /v1/skills/:id and /v1/skills/:id/versions/:sha (including URL-encoded owner/repo)
+function stripFrontmatter(md: string): string {
+  return md.replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, "").trim();
+}
+
+function redactInlineSecrets(text: string): string {
+  return text
+    .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "sk-[REDACTED]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{16,}/g, "gh_[REDACTED]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "AKIA[REDACTED]")
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{12,}/g, "xox-[REDACTED]")
+    .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, "AIza[REDACTED]");
+}
+
+async function readBoundedText(resp: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  if (!resp.body) return { text: "", truncated: false };
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      if (total + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - total));
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const ch of chunks) {
+    merged.set(ch, offset);
+    offset += ch.byteLength;
+  }
+  return { text: new TextDecoder("utf-8", { fatal: false }).decode(merged), truncated };
+}
+
+async function fetchPinnedGitHubDoc(
+  sourceId: string,
+  commitSha: string,
+  candidates: string[],
+): Promise<{ filename: string; markdown: string; truncated: boolean } | null> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(sourceId)) return null;
+  if (!/^[a-fA-F0-9]{7,40}$/.test(commitSha)) return null;
+  for (const filename of candidates) {
+    const rawUrl = `https://raw.githubusercontent.com/${sourceId}/${commitSha}/${filename}`;
+    const resp = await fetch(rawUrl, {
+      headers: { "User-Agent": "SkillHubRegistry/1.0" },
+      cf: { cacheTtl: 3600, cacheEverything: true },
+    } as RequestInit);
+    if (!resp.ok) continue;
+    const { text, truncated } = await readBoundedText(resp, 32 * 1024);
+    const cleaned = redactInlineSecrets(stripFrontmatter(text));
+    if (cleaned.length > 0) {
+      return { filename, markdown: cleaned, truncated };
+    }
+  }
+  return null;
+}
+
+// Supports /v1/skills/:id, /v1/skills/:id/readme, and /v1/skills/:id/versions/:sha (including URL-encoded owner/repo)
 app.get("/v1/skills/*", async (c) => {
   if (!(await checkOptionalApiKey(c))) {
     return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
@@ -323,6 +389,58 @@ app.get("/v1/skills/*", async (c) => {
   const rawRest = new URL(c.req.url).pathname.slice("/v1/skills/".length);
   if (!rawRest) {
     return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+  }
+  if (rawRest.endsWith("/readme")) {
+    const skillId = decodeURIComponent(rawRest.slice(0, -"/readme".length));
+    const detail = await getSkillDetail(c.env.DB, skillId);
+    if (!detail) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+    const sha = detail.version?.commit_sha ?? "";
+    const docs: Array<{ filename: string; markdown: string; truncated: boolean; source_url: string | null }> = [];
+    if (detail.source === "github" && sha) {
+      const [readmeDoc, skillDoc] = await Promise.all([
+        fetchPinnedGitHubDoc(detail.source_id, sha, ["README.md", "readme.md", "Readme.md"]),
+        fetchPinnedGitHubDoc(detail.source_id, sha, ["SKILL.md", "skill.md"]),
+      ]);
+      if (readmeDoc) {
+        docs.push({
+          ...readmeDoc,
+          source_url: `https://github.com/${detail.source_id}/blob/${sha}/${readmeDoc.filename}`,
+        });
+      }
+      if (skillDoc) {
+        docs.push({
+          ...skillDoc,
+          source_url: `https://github.com/${detail.source_id}/blob/${sha}/${skillDoc.filename}`,
+        });
+      }
+    }
+    if (docs.length === 0) {
+      const fallbackLines = [
+        `# ${detail.name}`,
+        "",
+        detail.version?.summary || detail.description || "No README was found for this repository version.",
+      ];
+      if (detail.version?.permission_labels?.length) {
+        fallbackLines.push("", "## Detected permissions", ...detail.version.permission_labels.map((p) => `- \`${p}\``));
+      }
+      if (detail.version?.declared_tools?.length) {
+        fallbackLines.push("", "## Declared tools", ...detail.version.declared_tools.map((t) => `- \`${t}\``));
+      }
+      docs.push({
+        filename: "OVERVIEW.md",
+        markdown: fallbackLines.join("\n"),
+        truncated: false,
+        source_url: detail.homepage ?? null,
+      });
+    }
+    c.header("Cache-Control", "public, s-maxage=3600, stale-while-revalidate=86400");
+    return c.json({
+      skill_id: detail.id,
+      source: detail.source,
+      source_id: detail.source_id,
+      commit_sha: sha || null,
+      docs,
+    });
   }
   const marker = "/versions/";
   const idx = rawRest.lastIndexOf(marker);

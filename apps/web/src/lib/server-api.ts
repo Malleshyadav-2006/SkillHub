@@ -1,4 +1,4 @@
-import type { RegistryStats, SkillCardData, SkillDetail } from "./types";
+import type { RegistryStats, SkillCardData, SkillDetail, SkillReadmeResponse } from "./types";
 import { API_BASE_URL } from "./api";
 
 type ApiBinding = {
@@ -46,7 +46,8 @@ export async function searchSkills(params: {
   license?: string;
   sort?: string;
   limit?: number;
-}): Promise<{ items: SkillCardData[]; total: number }> {
+  offset?: number;
+}): Promise<{ items: SkillCardData[]; total: number; limit?: number; offset?: number }> {
   const qs = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
     if (v !== undefined && v !== "") qs.set(k, String(v));
@@ -56,6 +57,10 @@ export async function searchSkills(params: {
 
 export async function getSkillDetail(id: string): Promise<SkillDetail> {
   return serverFetchJson(`/v1/skills/${encodeURIComponent(id)}`);
+}
+
+export async function getSkillReadme(id: string): Promise<SkillReadmeResponse> {
+  return serverFetchJson(`/v1/skills/${encodeURIComponent(id)}/readme`);
 }
 
 export async function getStats(): Promise<RegistryStats> {

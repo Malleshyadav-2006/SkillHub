@@ -19,17 +19,21 @@ export default async function SearchPage({
   const area = pick("area");
   const license = pick("license");
   const sort = pick("sort") || "safety";
+  const page = Math.max(1, Number.parseInt(pick("page") || "1", 10) || 1);
+  const limit = 24;
+  const offset = (page - 1) * limit;
 
-  const data = await searchSkills({ q, kind, min_safety, area, license, sort, limit: 48 }).catch(() => ({
+  const data = await searchSkills({ q, kind, min_safety, area, license, sort, limit, offset }).catch(() => ({
     items: [],
     total: 0,
   }));
+  const totalPages = Math.max(1, Math.ceil(data.total / limit));
 
   const buildUrl = (overrides: Record<string, string>) => {
     const next = new URLSearchParams();
-    const merged: Record<string, string> = { q, kind, min_safety, area, license, sort, ...overrides };
+    const merged: Record<string, string> = { q, kind, min_safety, area, license, sort, page: "1", ...overrides };
     Object.entries(merged).forEach(([k, v]) => {
-      if (v) next.set(k, v);
+      if (v && !(k === "page" && v === "1")) next.set(k, v);
     });
     return `/search?${next.toString()}`;
   };
@@ -120,6 +124,32 @@ export default async function SearchPage({
           {data.items.map((skill) => (
             <SkillCard key={skill.id} skill={skill} />
           ))}
+        </div>
+      )}
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between pt-2 text-xs font-mono-code text-[#9aa5b6]">
+          <span>
+            Page {page} of {totalPages} ({data.total} total)
+          </span>
+          <div className="flex items-center gap-2">
+            {page > 1 && (
+              <Link
+                href={buildUrl({ page: String(page - 1) })}
+                className="px-3 py-1.5 rounded-lg bg-[#11151d] border border-[#232a36] hover:border-sky-400/50 text-white transition"
+              >
+                ← Previous
+              </Link>
+            )}
+            {page < totalPages && (
+              <Link
+                href={buildUrl({ page: String(page + 1) })}
+                className="px-3 py-1.5 rounded-lg bg-[#11151d] border border-[#232a36] hover:border-sky-400/50 text-white transition"
+              >
+                Next →
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </div>

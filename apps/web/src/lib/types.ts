@@ -112,6 +112,21 @@ export interface SkillDetail extends SkillCardData {
   tests?: TestTask[];
 }
 
+export interface SkillDocItem {
+  filename: string;
+  markdown: string;
+  truncated: boolean;
+  source_url: string | null;
+}
+
+export interface SkillReadmeResponse {
+  skill_id: string;
+  source: string;
+  source_id: string;
+  commit_sha: string | null;
+  docs: SkillDocItem[];
+}
+
 export interface RegistryStats {
   total_skills: number;
   delisted_or_takedown: number;

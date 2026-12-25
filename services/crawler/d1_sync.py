@@ -23,6 +23,7 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -338,6 +339,31 @@ def discover_all_candidates(
     return ordered
 
 
+def _extract_plain_summary(root_dir: str, fallback: str | None = None) -> str | None:
+    """Build a crisp 2-line plain-English summary from SKILL.md or README.md (no LLM required)."""
+    base = Path(root_dir)
+    for name in ("SKILL.md", "skill.md", "README.md", "readme.md"):
+        doc = base / name
+        if not doc.is_file():
+            continue
+        raw = doc.read_text(encoding="utf-8", errors="ignore")[:8000]
+        raw = re.sub(r"^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)", "", raw)
+        raw = re.sub(r"```[\s\S]*?```", "", raw)
+        raw = re.sub(r"<!--[\s\S]*?-->", "", raw)
+        raw = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", raw)
+        raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
+        raw = re.sub(r"<[^>]+>", "", raw)
+        for block in re.split(r"\r?\n\s*\r?\n", raw):
+            line = " ".join(
+                ln.strip() for ln in block.splitlines()
+                if ln.strip() and not ln.strip().startswith(("#", "|", ">", "-", "*", "`", "[!"))
+            )
+            line = re.sub(r"\s+", " ", line).strip()
+            if len(line) >= 30:
+                return line[:260].rstrip() + ("..." if len(line) > 260 else "")
+    return fallback[:260] if fallback else None
+
+
 def _scan_one_candidate(
     candidate: dict[str, Any],
     *,
@@ -385,6 +411,7 @@ def _scan_one_candidate(
             )[:max_findings]
 
             desc = meta.description or candidate.get("description")
+            summary = _extract_plain_summary(tmp, fallback=desc)
             payload = {
                 "source": "github",
                 "source_id": full_name,
@@ -405,7 +432,7 @@ def _scan_one_candidate(
                 "safety_score": scan.safety_score,
                 "safety_grade": scan.safety_grade,
                 "permissions": scan.permissions,
-                "summary": None,
+                "summary": summary,
                 "findings": [f.to_dict() for f in top_findings],
                 "tasks": [],
                 "scores": [],

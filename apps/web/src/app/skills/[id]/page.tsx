@@ -1,18 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, History, ShieldAlert } from "lucide-react";
-import { getSkillDetail } from "@/lib/server-api";
+import { getSkillDetail, getSkillReadme } from "@/lib/server-api";
 import { AreaScoreBars } from "@/components/AreaScoreBars";
 import { FindingItem } from "@/components/FindingItem";
 import { GradeBadge } from "@/components/GradeBadge";
 import { InstallCommand } from "@/components/InstallCommand";
 import { PermissionPills } from "@/components/PermissionPills";
+import { ReadmeViewer } from "@/components/ReadmeViewer";
 
 export const dynamic = "force-dynamic";
 
 export default async function SkillDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const skill = await getSkillDetail(decodeURIComponent(id)).catch(() => null);
+  const decodedId = decodeURIComponent(id);
+  const [skill, readme] = await Promise.all([
+    getSkillDetail(decodedId).catch(() => null),
+    getSkillReadme(decodedId).catch(() => null),
+  ]);
   if (!skill) notFound();
 
   const ver = skill.version;
@@ -99,6 +104,19 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
           )}
         </div>
       </div>
+
+      {/* What this repository does (README / SKILL.md) */}
+      {readme && readme.docs.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold text-white">What this repository does</h2>
+          <ReadmeViewer
+            docs={readme.docs}
+            source={skill.source}
+            sourceId={skill.source_id}
+            commitSha={ver?.commit_sha || null}
+          />
+        </section>
+      )}
 
       {/* Performance per area */}
       <section className="space-y-3">
