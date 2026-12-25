@@ -2,7 +2,15 @@ name: Scheduled Discovery & Scan (Cloudflare D1)
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # every 6 hours (gradually indexes all categories without hitting rate limits)
+    - cron: "0 */6 * * *"   # every 6 hours: auto drift/commit check + new repo discovery
+  push:
+    branches: [main]
+    paths:
+      - "rules/**"
+      - "services/scanner/**"
+      - "services/crawler/categorizer.py"
+      - "services/crawler/d1_sync.py"
+      - ".github/workflows/crawler.yml"
   workflow_dispatch:
     inputs:
       max_repos:
@@ -16,16 +24,46 @@ on:
         default: "2"
         type: string
       force_rescan:
-        description: "Re-scan repositories even if commit SHA is unchanged"
+        description: "Re-scan repositories even if commit SHA and ruleset match"
         required: false
         default: false
         type: boolean
+
+concurrency:
+  group: skillhub-crawler
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  crawl-and-sync-d1:
+  drift-and-outdated-rescan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install scanner & crawler
+        run: pip install -e .
+      - name: Auto re-scan repos with new commits or outdated ruleset versions
+        env:
+          SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
+          WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.CRAWLER_GITHUB_TOKEN || github.token }}
+          CRAWLER_CONTACT_EMAIL: ${{ secrets.CRAWLER_CONTACT_EMAIL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          python -m services.crawler.d1_sync \
+            --check-drift \
+            --max-repos 250 \
+            --workers 6 \
+            --max-archive-mb 25 \
+            --max-findings 50
+
+  crawl-new-repos:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -35,7 +73,7 @@ jobs:
           python-version: "3.11"
       - name: Install scanner & crawler
         run: pip install -e .
-      - name: Crawl all categories (GitHub Search + Awesome Lists + MCP Registry + npm)
+      - name: Discover & scan new repos across all categories
         env:
           SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
           WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}

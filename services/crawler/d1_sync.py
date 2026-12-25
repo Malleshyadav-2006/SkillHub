@@ -35,6 +35,7 @@ from services.crawler.github_client import GitHubClient
 from services.crawler.metadata import parse_skill_metadata
 from services.crawler.safe_extract import UnsafeArchiveError, compute_tree_hash, safe_extract_tar
 from services.scanner.rules_engine import scan_directory
+from services.scanner.scoring import load_ruleset_config
 
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _NON_REPO_OWNERS = {
@@ -381,6 +382,8 @@ def _scan_one_candidate(
     max_archive_bytes: int,
     max_findings: int,
     force_rescan: bool,
+    target_scanner_version: str = "1.0.0",
+    target_ruleset_version: str = "1.1.0",
 ) -> tuple[str, dict[str, Any] | None, str]:
     full_name = candidate["source_id"]
     key = f"github:{full_name.lower()}"
@@ -389,8 +392,14 @@ def _scan_one_candidate(
     gh = GitHubClient(token=token, contact_email=contact_email, max_retries=2)
     try:
         sha, tag = gh.resolve_head_sha(full_name, branch=candidate.get("default_branch"))
-        if not force_rescan and existing and existing.get("commit_sha") == sha:
-            return full_name, None, f"unchanged@{sha[:8]}"
+        version_current = bool(
+            existing
+            and existing.get("commit_sha") == sha
+            and existing.get("scanner_version") == target_scanner_version
+            and existing.get("ruleset_version") == target_ruleset_version
+        )
+        if not force_rescan and version_current:
+            return full_name, None, f"unchanged@{sha[:8]} (rules v{target_ruleset_version})"
 
         tar_bytes = gh.download_tarball(full_name, sha, max_bytes=max_archive_bytes)
         with tempfile.TemporaryDirectory(prefix="skillhub-d1-scan-") as tmp:
@@ -478,6 +487,114 @@ def push_payloads(api_url: str, worker_token: str, payloads: list[dict[str, Any]
     return 0 if pushed > 0 or failed == 0 else 1
 
 
+def _notify_regression(source_id: str, commit_sha: str, grade: str, webhook_url: str) -> None:
+    if not webhook_url:
+        return
+    try:
+        httpx.post(
+            webhook_url,
+            json={
+                "content": f"[SkillHub][ALERT] Grade regression on `{source_id}`@{commit_sha[:8]} -> **{grade.upper()}**",
+            },
+            timeout=5.0,
+        )
+    except httpx.HTTPError:
+        pass
+
+
+def run_drift_and_outdated_check(
+    *,
+    api_url: str,
+    worker_token: str,
+    token: str,
+    contact_email: str,
+    max_checks: int,
+    workers: int,
+    max_archive_mb: int,
+    max_findings: int,
+    webhook_url: str = "",
+) -> int:
+    """Automatically check existing GitHub repos for new commits OR outdated ruleset/scanner versions."""
+    cfg = load_ruleset_config()
+    target_scanner = str(cfg.get("scanner_version", "1.0.0"))
+    target_ruleset = str(cfg.get("ruleset_version", "1.1.0"))
+    known = fetch_known_versions(api_url, worker_token)
+
+    candidates: list[dict[str, Any]] = []
+    outdated_count = 0
+    for key, info in known.items():
+        if not key.startswith("github:"):
+            continue
+        source_id = key.split(":", 1)[1]
+        if source_id.startswith("skillhub-demo/"):
+            continue
+        is_outdated = (
+            info.get("scanner_version") != target_scanner
+            or info.get("ruleset_version") != target_ruleset
+        )
+        if is_outdated:
+            outdated_count += 1
+        candidates.append(
+            {
+                "source_id": source_id,
+                "kind": "mcp_server" if "mcp" in source_id.lower() else "skill",
+                "name": source_id.split("/")[-1],
+                "stars": 0,
+                "is_outdated": is_outdated,
+            }
+        )
+
+    # Prioritize outdated ruleset/scanner versions first, then drift checks
+    candidates.sort(key=lambda c: (0 if c["is_outdated"] else 1, c["source_id"]))
+    batch = candidates[:max_checks]
+    print(f"Drift check: {len(candidates)} GitHub repo(s) tracked | {outdated_count} outdated (target rules v{target_ruleset}) | checking {len(batch)}")
+    if not batch:
+        return 0
+
+    max_archive_bytes = max_archive_mb * 1024 * 1024
+    url = f"{api_url.rstrip('/')}/v1/worker/ingest"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    updated = 0
+    unchanged = 0
+    regressions = 0
+
+    with ThreadPoolExecutor(max_workers=workers) as pool, httpx.Client(timeout=30.0) as client:
+        futures = [
+            pool.submit(
+                _scan_one_candidate,
+                c,
+                known=known,
+                token=token,
+                contact_email=contact_email,
+                max_archive_bytes=max_archive_bytes,
+                max_findings=max_findings,
+                force_rescan=False,
+                target_scanner_version=target_scanner,
+                target_ruleset_version=target_ruleset,
+            )
+            for c in batch
+        ]
+        for fut in as_completed(futures):
+            full_name, payload, status_msg = fut.result()
+            if payload is None:
+                unchanged += 1
+                continue
+            resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code in (200, 201):
+                updated += 1
+                res_json = resp.json()
+                regressed = bool(res_json.get("grade_regression"))
+                if regressed:
+                    regressions += 1
+                    _notify_regression(full_name, payload["commit_sha"], payload["safety_grade"], webhook_url)
+                print(f"UPDATE {full_name}: {status_msg}{' [REGRESSION]' if regressed else ''}")
+            else:
+                print(f"FAIL   {full_name}: HTTP {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+
+    print(f"Drift check complete: updated={updated}, unchanged_or_skipped={unchanged}, regressions={regressions}.")
+    return 0
+
+
 def run_multi_source_crawl(
     *,
     api_url: str,
@@ -526,6 +643,9 @@ def run_multi_source_crawl(
         return 0
 
     max_archive_bytes = max_archive_mb * 1024 * 1024
+    cfg = load_ruleset_config()
+    target_scanner = str(cfg.get("scanner_version", "1.0.0"))
+    target_ruleset = str(cfg.get("ruleset_version", "1.1.0"))
     url = f"{api_url.rstrip('/')}/v1/worker/ingest"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
     synced = 0
@@ -543,6 +663,8 @@ def run_multi_source_crawl(
                 max_archive_bytes=max_archive_bytes,
                 max_findings=max_findings,
                 force_rescan=force_rescan,
+                target_scanner_version=target_scanner,
+                target_ruleset_version=target_ruleset,
             )
             for c in ordered
         ]
@@ -568,6 +690,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Multi-source SkillHub crawler & scanner -> Cloudflare D1")
     parser.add_argument("--api-url", default=os.getenv("SKILLHUB_API_URL", ""))
     parser.add_argument("--seed-golden", action="store_true", help="Scan golden/ and ingest into Worker D1")
+    parser.add_argument("--check-drift", action="store_true", help="Re-scan stored GitHub repos with new commits or outdated ruleset versions")
     parser.add_argument("--all-sources", action="store_true", help="Crawl ALL categories across GitHub, awesome lists, MCP Registry, and npm")
     parser.add_argument("--crawl-github", action="store_true", help="Crawl a single GitHub query")
     parser.add_argument("--query", default=None, help="Optional custom GitHub search query")
@@ -583,12 +706,24 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("WORKER_API_TOKEN", "").strip()
     if not args.api_url or not token:
         parser.error("Provide --api-url (or SKILLHUB_API_URL) and set WORKER_API_TOKEN in environment.")
-    if not args.seed_golden and not args.all_sources and not args.crawl_github:
-        parser.error("Specify --seed-golden, --all-sources, and/or --crawl-github.")
+    if not args.seed_golden and not args.check_drift and not args.all_sources and not args.crawl_github:
+        parser.error("Specify --seed-golden, --check-drift, --all-sources, and/or --crawl-github.")
 
     rc = 0
     if args.seed_golden:
         rc = push_payloads(args.api_url, token, build_golden_payloads())
+    if args.check_drift:
+        rc = run_drift_and_outdated_check(
+            api_url=args.api_url,
+            worker_token=token,
+            token=os.getenv("GITHUB_TOKEN", "").strip(),
+            contact_email=os.getenv("CRAWLER_CONTACT_EMAIL", "maintainer@skillhub.example").strip(),
+            max_checks=args.max_repos,
+            workers=args.workers,
+            max_archive_mb=args.max_archive_mb,
+            max_findings=args.max_findings,
+            webhook_url=os.getenv("ALERT_WEBHOOK_URL", "").strip(),
+        )
     if args.all_sources or args.crawl_github:
         rc = run_multi_source_crawl(
             api_url=args.api_url,
