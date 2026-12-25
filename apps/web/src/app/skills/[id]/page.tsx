@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, History, ShieldAlert } from "lucide-react";
 import { getSkillDetail, getSkillReadme } from "@/lib/server-api";
+import { categoryLabel } from "@/lib/categories";
 import { AreaScoreBars } from "@/components/AreaScoreBars";
 import { FindingItem } from "@/components/FindingItem";
 import { GradeBadge } from "@/components/GradeBadge";
@@ -51,6 +52,19 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
           <p className="text-sm sm:text-base text-[#c8d0dc]">
             {ver?.summary || skill.description || "No summary generated yet."}
           </p>
+          {skill.categories && skill.categories.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {skill.categories.map((slug) => (
+                <Link
+                  key={slug}
+                  href={`/search?category=${encodeURIComponent(slug)}`}
+                  className="text-[11px] font-mono-code px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-400/25 text-sky-200 hover:border-sky-400/60 transition"
+                >
+                  {categoryLabel(slug)}
+                </Link>
+              ))}
+            </div>
+          )}
           <div className="pt-1 flex flex-wrap items-center gap-3">
             {skill.homepage && (
               <a

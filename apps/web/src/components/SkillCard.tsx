@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, Star } from "lucide-react";
 import type { SkillCardData } from "@/lib/types";
+import { categoryLabel } from "@/lib/categories";
 import { GradeBadge } from "./GradeBadge";
 import { PermissionPills } from "./PermissionPills";
 
@@ -27,6 +28,19 @@ export function SkillCard({ skill }: { skill: SkillCardData }) {
       <p className="text-sm text-[#b9c3d4] line-clamp-2 min-h-[2.5rem]">
         {ver?.summary || skill.description || "No summary yet."}
       </p>
+
+      {skill.categories && skill.categories.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {skill.categories.slice(0, 3).map((slug) => (
+            <span
+              key={slug}
+              className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-sky-500/8 border border-sky-400/20 text-sky-200/90"
+            >
+              {categoryLabel(slug)}
+            </span>
+          ))}
+        </div>
+      )}
 
       <PermissionPills labels={ver?.permission_labels || []} />
 

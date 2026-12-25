@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { searchSkills } from "@/lib/server-api";
+import { getStats, searchSkills } from "@/lib/server-api";
+import { categoryLabel } from "@/lib/categories";
 import { SearchBox } from "@/components/SearchBox";
 import { SkillCard } from "@/components/SkillCard";
 
@@ -16,6 +17,7 @@ export default async function SearchPage({
   const q = pick("q");
   const kind = pick("kind");
   const min_safety = pick("min_safety");
+  const category = pick("category");
   const area = pick("area");
   const license = pick("license");
   const sort = pick("sort") || "safety";
@@ -23,15 +25,19 @@ export default async function SearchPage({
   const limit = 24;
   const offset = (page - 1) * limit;
 
-  const data = await searchSkills({ q, kind, min_safety, area, license, sort, limit, offset }).catch(() => ({
-    items: [],
-    total: 0,
-  }));
+  const [data, stats] = await Promise.all([
+    searchSkills({ q, kind, min_safety, category, area, license, sort, limit, offset }).catch(() => ({
+      items: [],
+      total: 0,
+    })),
+    getStats().catch(() => null),
+  ]);
   const totalPages = Math.max(1, Math.ceil(data.total / limit));
+  const categoryEntries = Object.entries(stats?.categories ?? {}).sort((a, b) => b[1] - a[1]);
 
   const buildUrl = (overrides: Record<string, string>) => {
     const next = new URLSearchParams();
-    const merged: Record<string, string> = { q, kind, min_safety, area, license, sort, page: "1", ...overrides };
+    const merged: Record<string, string> = { q, kind, min_safety, category, area, license, sort, page: "1", ...overrides };
     Object.entries(merged).forEach(([k, v]) => {
       if (v && !(k === "page" && v === "1")) next.set(k, v);
     });
@@ -110,6 +116,35 @@ export default async function SearchPage({
 
         <span className="ml-auto font-mono-code text-[#8b95a7]">{data.total} result(s)</span>
       </div>
+
+      {categoryEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <Link
+            href={buildUrl({ category: "" })}
+            className={`px-2.5 py-1 rounded-lg border transition ${
+              !category
+                ? "bg-sky-500/15 border-sky-400/40 text-sky-200"
+                : "bg-[#11151d] border-[#232a36] text-[#9aa5b6] hover:text-white"
+            }`}
+          >
+            All categories
+          </Link>
+          {categoryEntries.map(([slug, count]) => (
+            <Link
+              key={slug}
+              href={buildUrl({ category: slug })}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition ${
+                category === slug
+                  ? "bg-sky-500/15 border-sky-400/40 text-sky-200"
+                  : "bg-[#11151d] border-[#232a36] text-[#9aa5b6] hover:text-white"
+              }`}
+            >
+              <span>{categoryLabel(slug)}</span>
+              <span className="font-mono-code text-[10px] opacity-75">{count}</span>
+            </Link>
+          ))}
+        </div>
+      )}
 
       {data.items.length === 0 ? (
         <div className="surface-card p-10 text-center text-sm text-[#8b95a7]">

@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 
 from services.common.seed import _FIXTURE_CATALOG, REPO_ROOT
+from services.crawler.categorizer import classify_categories
 from services.crawler.discovery import extract_github_repos_from_markdown
 from services.crawler.github_client import GitHubClient
 from services.crawler.metadata import parse_skill_metadata
@@ -120,6 +121,13 @@ def build_golden_payloads() -> list[dict[str, Any]]:
                 "license": meta.license,
                 "homepage": f"https://github.com/{item['source_id']}" if item["source"] == "github" else None,
                 "stars": item["stars"],
+                "categories": classify_categories(
+                    name=meta.name,
+                    source_id=item["source_id"],
+                    description=meta.description,
+                    summary=item["summary"],
+                    declared_tools=meta.declared_tools,
+                ),
                 "commit_sha": item["commit_sha"],
                 "tag": item["tag"],
                 "tree_hash": tree_hash,
@@ -412,6 +420,13 @@ def _scan_one_candidate(
 
             desc = meta.description or candidate.get("description")
             summary = _extract_plain_summary(tmp, fallback=desc)
+            categories = classify_categories(
+                name=meta.name,
+                source_id=full_name,
+                description=desc,
+                summary=summary,
+                declared_tools=meta.declared_tools,
+            )
             payload = {
                 "source": "github",
                 "source_id": full_name,
@@ -421,6 +436,7 @@ def _scan_one_candidate(
                 "license": meta.license or candidate.get("license"),
                 "homepage": candidate.get("homepage") or f"https://github.com/{full_name}",
                 "stars": int(candidate.get("stars") or 0),
+                "categories": categories,
                 "commit_sha": sha,
                 "tag": tag,
                 "tree_hash": extracted.tree_hash,

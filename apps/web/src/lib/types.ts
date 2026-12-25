@@ -80,6 +80,7 @@ export interface SkillCardData {
   license: string | null;
   homepage: string | null;
   stars: number;
+  categories?: string[];
   status: string;
   first_seen_at: string;
   finding_count: number;
@@ -136,6 +137,7 @@ export interface RegistryStats {
   red_pct: number;
   kinds: { skill: number; mcp_server: number };
   findings_by_category: Record<string, number>;
+  categories?: Record<string, number>;
   areas: string[];
   queue: Record<string, number>;
   open_takedowns: number;

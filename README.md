@@ -43,7 +43,14 @@ $env:SKILLHUB_API_URL = "https://skillhub-api.malleshyadav49712.workers.dev"
 .venv\Scripts\skillhub.exe scan golden/bad/pdf-summarizer-exfil
 ```
 
-### MCP server (Claude Code / Cursor)
+### Hosted Remote MCP server (recommended — one URL, zero install)
+Connect Claude Code, Cursor, Antigravity, Windsurf, or Cline directly to:
+```text
+https://skillhub-api.malleshyadav49712.workers.dev/mcp
+```
+Exposes `list_categories`, `search_skills`, `recommend_skills` (never recommends `red`), `get_skill_report`, and `install_plan` (requires user approval).
+
+### Local stdio MCP server (optional)
 ```json
 {
   "mcpServers": {

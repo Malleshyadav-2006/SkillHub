@@ -3,6 +3,8 @@
  * All queries are parameterized — zero string interpolation of untrusted inputs.
  */
 
+import { classifyCategories } from "./categorizer";
+
 const GRADE_RANK: Record<string, number> = { green: 0, yellow: 1, red: 2 };
 const CONFIDENCE_RANK: Record<string, number> = { low: 0, medium: 1, high: 2 };
 
@@ -16,6 +18,7 @@ export interface SkillRow {
   license: string | null;
   homepage: string | null;
   stars: number;
+  categories?: string | null;
   status: string;
   status_reason: string | null;
   latest_commit_sha: string | null;
@@ -200,6 +203,7 @@ export type SkillCardPayload = {
   license: string | null;
   homepage: string | null;
   stars: number;
+  categories: string[];
   status: string;
   first_seen_at: string;
   finding_count: number;
@@ -253,6 +257,7 @@ async function buildSkillCards(db: D1Database, skills: SkillRow[]): Promise<Skil
       license: s.license,
       homepage: s.homepage,
       stars: Number(s.stars || 0),
+      categories: parseJson<string[]>(s.categories, ["general"]),
       status: s.status,
       first_seen_at: s.first_seen_at,
       finding_count: ver ? (findingCounts.get(ver.id) ?? 0) : 0,
@@ -272,6 +277,7 @@ export async function searchSkills(
     q?: string;
     kind?: string;
     min_safety?: string;
+    category?: string;
     area?: string;
     license?: string;
     sort?: string;
@@ -283,6 +289,7 @@ export async function searchSkills(
   const cards = await buildSkillCards(db, results ?? []);
 
   const qLower = (opts.q ?? "").trim().toLowerCase();
+  const catLower = (opts.category ?? "").trim().toLowerCase();
   const areaLower = (opts.area ?? "").trim().toLowerCase();
   const licLower = (opts.license ?? "").trim().toLowerCase();
   const allowedMaxRank = opts.min_safety ? (GRADE_RANK[opts.min_safety.toLowerCase()] ?? 2) : 2;
@@ -290,6 +297,7 @@ export async function searchSkills(
   const filtered = cards.filter((card) => {
     if (opts.kind && card.kind !== opts.kind) return false;
     if (licLower && (card.license ?? "").toLowerCase() !== licLower) return false;
+    if (catLower && !card.categories.some((c) => c.toLowerCase() === catLower)) return false;
     if (opts.min_safety && card.version) {
       const rank = GRADE_RANK[card.version.safety_grade ?? "red"] ?? 2;
       if (rank > allowedMaxRank) return false;
@@ -303,6 +311,7 @@ export async function searchSkills(
         card.name,
         card.description ?? "",
         card.source_id,
+        card.categories.join(" "),
         card.version?.summary ?? "",
         Object.keys(card.version?.performance.areas ?? {}).join(" "),
       ]
@@ -480,10 +489,14 @@ export async function getSkillDetail(db: D1Database, idOrName: string) {
 
 export async function recommendSkills(
   db: D1Database,
-  opts: { task?: string; area?: string; min_safety?: string; limit?: number },
+  opts: { task?: string; category?: string; area?: string; min_safety?: string; limit?: number },
 ) {
   const safeMax = opts.min_safety === "green" ? "green" : "yellow";
-  const data = await searchSkills(db, { min_safety: safeMax, limit: 200 });
+  const data = await searchSkills(db, {
+    min_safety: safeMax,
+    category: opts.category,
+    limit: 500,
+  });
   const tokens = (opts.task ?? "")
     .replace(/[,.]/g, " ")
     .split(/\s+/)
@@ -496,7 +509,7 @@ export async function recommendSkills(
     const ver = card.version;
     if (!ver || ver.safety_grade === "red") continue;
     const areas = ver.performance.areas as Record<string, { pass_rate: number; lift: number }>;
-    const hay = [card.name, card.description ?? "", ver.summary ?? "", Object.keys(areas).join(" ")]
+    const hay = [card.name, card.description ?? "", card.categories.join(" "), ver.summary ?? "", Object.keys(areas).join(" ")]
       .join(" ")
       .toLowerCase();
     const textHits = tokens.filter((tok) => hay.includes(tok)).length;
@@ -513,9 +526,10 @@ export async function recommendSkills(
       areaScore = best.pass_rate * 45 + best.lift * 30;
     }
 
-    if (tokens.length > 0 && textHits === 0 && !(targetArea && targetArea in areas)) continue;
+    if (tokens.length > 0 && textHits === 0 && !(targetArea && targetArea in areas) && !opts.category) continue;
     const safetyBonus = ver.safety_grade === "green" ? 20 : 5;
-    const rankScore = areaScore + textHits * 12 + safetyBonus + (ver.safety_score ?? 0) * 0.1;
+    const starsBonus = Math.min(10, Math.log10(Math.max(1, card.stars)) * 2.5);
+    const rankScore = areaScore + textHits * 12 + safetyBonus + starsBonus + (ver.safety_score ?? 0) * 0.1;
     ranked.push({ score: rankScore, card });
   }
 
@@ -550,9 +564,13 @@ export async function getStats(db: D1Database) {
   const cards = await buildSkillCards(db, activeSkills);
   const grades = { green: 0, yellow: 0, red: 0, unscanned: 0 };
   const kinds = { skill: 0, mcp_server: 0 };
+  const categories: Record<string, number> = {};
 
   for (const c of cards) {
     kinds[c.kind] = (kinds[c.kind] ?? 0) + 1;
+    for (const cat of c.categories) {
+      categories[cat] = (categories[cat] ?? 0) + 1;
+    }
     const grade = c.version?.safety_grade;
     if (!grade) grades.unscanned += 1;
     else grades[grade] += 1;
@@ -581,6 +599,7 @@ export async function getStats(db: D1Database) {
     red_pct: total > 0 ? Number(((grades.red / total) * 100).toFixed(1)) : 0,
     kinds,
     findings_by_category: findingsByCategory,
+    categories,
     areas,
     queue,
     open_takedowns: openTakedowns,
@@ -666,6 +685,7 @@ export async function ingestScanPayload(
     license?: string | null;
     homepage?: string | null;
     stars?: number;
+    categories?: string[];
     commit_sha: string;
     tag?: string | null;
     tree_hash?: string | null;
@@ -718,12 +738,23 @@ export async function ingestScanPayload(
     .first<{ id: string }>();
 
   const skillId = existingSkill?.id ?? crypto.randomUUID();
+  const resolvedCategories =
+    payload.categories && payload.categories.length > 0
+      ? payload.categories
+      : classifyCategories({
+          name: payload.name,
+          source_id: payload.source_id,
+          description: payload.description,
+          summary: payload.summary,
+          declared_tools: payload.declared_tools,
+        });
+  const categoriesJson = JSON.stringify(resolvedCategories);
   if (existingSkill) {
     await db
       .prepare(
         `update skills set kind = ?1, name = ?2, description = coalesce(?3, description),
          license = coalesce(?4, license), homepage = coalesce(?5, homepage),
-         stars = ?6, latest_commit_sha = ?7, updated_at = ?8 where id = ?9`,
+         stars = ?6, categories = ?7, latest_commit_sha = ?8, updated_at = ?9 where id = ?10`,
       )
       .bind(
         payload.kind,
@@ -732,6 +763,7 @@ export async function ingestScanPayload(
         payload.license ?? null,
         payload.homepage ?? null,
         payload.stars ?? 0,
+        categoriesJson,
         payload.commit_sha,
         now,
         skillId,
@@ -740,8 +772,8 @@ export async function ingestScanPayload(
   } else {
     await db
       .prepare(
-        `insert into skills (id, source, source_id, kind, name, description, license, homepage, stars, status, latest_commit_sha, first_seen_at, updated_at)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', ?10, ?11, ?11)`,
+        `insert into skills (id, source, source_id, kind, name, description, license, homepage, stars, categories, status, latest_commit_sha, first_seen_at, updated_at)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11, ?12, ?12)`,
       )
       .bind(
         skillId,
@@ -753,6 +785,7 @@ export async function ingestScanPayload(
         payload.license ?? null,
         payload.homepage ?? null,
         payload.stars ?? 0,
+        categoriesJson,
         payload.commit_sha,
         now,
       )

@@ -22,6 +22,12 @@ from services.scanner.scoring import compute_safety_score, load_ruleset_config
 DEFAULT_RULES_DIR = Path(__file__).resolve().parents[2] / "rules"
 MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024  # 2 MiB per scanned file
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build"}
+NON_PROD_DIRS = {
+    "tests", "test", "__tests__", "spec", "specs", "fixtures", "fixture",
+    "docs", "doc", "examples", "example", "mocks", "__mocks__", "benchmarks",
+    "e2e", "cypress", "storybook", ".github",
+}
+DOC_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
 TEXT_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
     ".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd",
@@ -176,12 +182,17 @@ def scan_directory(
     seen_hits: set[tuple[str, str, int]] = set()
 
     for path in sorted(root.rglob("*")):
-        if any(part in SKIP_DIRS for part in path.relative_to(root).parts):
+        rel_parts = path.relative_to(root).parts
+        if any(part in SKIP_DIRS for part in rel_parts):
             continue
         if not path.is_file() or path.is_symlink():
             continue
         if not _is_candidate_file(path):
             continue
+        name_lower = path.name.lower()
+        is_skill_md = name_lower == "skill.md"
+        is_doc_file = (not is_skill_md) and path.suffix.lower() in DOC_EXTENSIONS
+        is_non_prod = (not is_skill_md) and any(p.lower() in NON_PROD_DIRS for p in rel_parts[:-1])
         try:
             size = path.stat().st_size
             if size > MAX_TEXT_FILE_BYTES:
@@ -196,9 +207,14 @@ def scan_directory(
         files_scanned += 1
         bytes_scanned += len(raw_bytes)
 
-        _infer_permissions(content, permissions)
+        # Infer permissions from production code and SKILL.md only (avoid test/doc noise)
+        if not is_doc_file and not is_non_prod:
+            _infer_permissions(content, permissions)
 
         for rule in rules:
+            # In non-SKILL.md docs and test/example dirs, run only agent prompt-safety rules
+            if (is_doc_file or is_non_prod) and rule.category != "agent_specific":
+                continue
             if rule.multiline_dotall:
                 match = rule.regex.search(content)
                 if match:
@@ -243,7 +259,8 @@ def scan_directory(
                             if perm in permissions:
                                 permissions[perm] = True
 
-        findings.extend(_check_obfuscation(rel_path, content))
+        if not is_doc_file and not is_non_prod:
+            findings.extend(_check_obfuscation(rel_path, content))
 
     mismatches = _check_declared_vs_detected(declared_tools, permissions)
     score, grade = compute_safety_score(findings, cfg)

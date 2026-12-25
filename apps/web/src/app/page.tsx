@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, ArrowRight, ShieldCheck, Terminal } from "lucide-react";
 import type { RegistryStats, SkillCardData } from "@/lib/types";
 import { getStats, searchSkills } from "@/lib/server-api";
+import { categoryLabel } from "@/lib/categories";
 import { SearchBox } from "@/components/SearchBox";
 import { SkillCard } from "@/components/SkillCard";
 
@@ -81,6 +82,32 @@ export default async function HomePage() {
         </section>
       )}
 
+      {/* Browse by Category */}
+      {stats?.categories && Object.keys(stats.categories).length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-white">Browse by category</h2>
+            <Link href="/search" className="text-xs text-sky-400 hover:text-sky-300 inline-flex items-center gap-1">
+              All filters <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(stats.categories)
+              .sort((a, b) => b[1] - a[1])
+              .map(([slug, count]) => (
+                <Link
+                  key={slug}
+                  href={`/search?category=${encodeURIComponent(slug)}`}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#11151d] border border-[#232a36] hover:border-sky-400/50 text-xs text-[#dce4f0] transition"
+                >
+                  <span>{categoryLabel(slug)}</span>
+                  <span className="font-mono-code text-[11px] text-[#8b95a7]">{count}</span>
+                </Link>
+              ))}
+          </div>
+        </section>
+      )}
+
       {/* Top Safe Skills */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
@@ -135,14 +162,16 @@ skillhub audit                      # checks installed versions`}</pre>
         </div>
         <div className="surface-card p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" /> Coding agent MCP server
+            <ShieldCheck className="h-4 w-4 text-emerald-400" /> Hosted Remote MCP (one URL, zero install)
           </div>
-          <pre className="text-xs font-mono-code bg-[#090b0f] border border-[#232a36] rounded-lg p-3.5 text-emerald-200 overflow-x-auto">{`tools:
-  search_skills(query, area?, min_safety?)
-  get_skill_report(id)
+          <pre className="text-xs font-mono-code bg-[#090b0f] border border-[#232a36] rounded-lg p-3.5 text-emerald-200 overflow-x-auto">{`POST https://skillhub-api.malleshyadav49712.workers.dev/mcp
+
+tools:
+  list_categories()
+  search_skills(query, category?, min_safety?)
   recommend_skills(task_description)  # never recommends red
-  install_plan(id)                    # requires user approval
-  check_installed()`}</pre>
+  get_skill_report(id)
+  install_plan(id)                    # requires user approval`}</pre>
         </div>
       </section>
     </div>

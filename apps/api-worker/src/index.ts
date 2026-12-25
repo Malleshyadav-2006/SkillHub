@@ -12,6 +12,8 @@ import {
   generateOpaqueToken,
   hashApiKey,
 } from "./auth";
+import { classifyCategories } from "./categorizer";
+import { handleMcpRequest, MCP_INFO } from "./mcp";
 import {
   claimJob,
   enqueueJob,
@@ -98,6 +100,7 @@ const ingestSchema = z.object({
   license: z.string().max(80).optional().nullable(),
   homepage: z.string().max(300).optional().nullable(),
   stars: z.number().int().min(0).default(0),
+  categories: z.array(z.string().max(40)).max(6).optional(),
   commit_sha: z.string().min(4).max(64),
   tag: z.string().max(80).optional().nullable(),
   tree_hash: z.string().max(128).optional().nullable(),
@@ -180,7 +183,7 @@ app.use("*", async (c, next) => {
   return cors({
     origin,
     allowMethods: ["GET", "POST", "OPTIONS"],
-    allowHeaders: ["Authorization", "Content-Type", "X-API-Key"],
+    allowHeaders: ["Authorization", "Content-Type", "X-API-Key", "Mcp-Session-Id"],
   })(c, next);
 });
 
@@ -254,9 +257,22 @@ app.get("/", (c) =>
       stats: "/v1/stats",
       recommend: "/v1/recommend?task=csv",
       submit: "/v1/submit",
+      mcp: "/mcp",
     },
   }),
 );
+
+// Hosted remote MCP endpoint (Streamable HTTP JSON-RPC 2.0)
+app.get("/mcp", (c) => c.json(MCP_INFO));
+
+app.post("/mcp", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const { status, payload } = await handleMcpRequest(c.env.DB, body);
+  if (status === 202 || payload === null) {
+    return c.body(null, 202);
+  }
+  return c.json(payload, status as 200 | 400);
+});
 
 app.get("/health", async (c) => {
   const ping = await c.env.DB.prepare("select count(*) as c from skills").first<{ c: number }>();
@@ -279,6 +295,7 @@ app.get("/v1/skills", async (c) => {
     q: c.req.query("q") ?? "",
     kind: c.req.query("kind") ?? "",
     min_safety: c.req.query("min_safety") ?? "",
+    category: c.req.query("category") ?? "",
     area: c.req.query("area") ?? "",
     license: c.req.query("license") ?? "",
     sort: c.req.query("sort") ?? "safety",
@@ -294,10 +311,11 @@ app.get("/v1/recommend", async (c) => {
     return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
   }
   const task = c.req.query("task") ?? "";
+  const category = c.req.query("category") ?? "";
   const area = c.req.query("area") ?? "";
   const minSafety = c.req.query("min_safety") === "green" ? "green" : "yellow";
   const limit = Math.min(20, Math.max(1, Number(c.req.query("limit") ?? 5) || 5));
-  const items = await recommendSkills(c.env.DB, { task, area, min_safety: minSafety, limit });
+  const items = await recommendSkills(c.env.DB, { task, category, area, min_safety: minSafety, limit });
   c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
   return c.json({
     query: { task, area, min_safety: minSafety },
@@ -832,6 +850,51 @@ app.post("/v1/admin/skills/*/status", async (c) => {
     .bind(parsed.data.status, parsed.data.reason, new Date().toISOString(), skill.id)
     .run();
   return c.json({ skill: { ...skill, status: parsed.data.status, status_reason: parsed.data.reason } });
+});
+
+app.post("/v1/admin/backfill-categories", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const { results } = await c.env.DB
+    .prepare(
+      `select s.id, s.name, s.source_id, s.description, v.summary, v.declared_tools
+       from skills s
+       left join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha`,
+    )
+    .all<{
+      id: string;
+      name: string;
+      source_id: string;
+      description: string | null;
+      summary: string | null;
+      declared_tools: string | null;
+    }>();
+
+  const rows = results ?? [];
+  const counts: Record<string, number> = {};
+  const chunkSize = 50;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const batch = rows.slice(i, i + chunkSize).map((r) => {
+      let tools: string[] = [];
+      try {
+        tools = JSON.parse(r.declared_tools || "[]") as string[];
+      } catch {
+        tools = [];
+      }
+      const cats = classifyCategories({
+        name: r.name,
+        source_id: r.source_id,
+        description: r.description,
+        summary: r.summary,
+        declared_tools: tools,
+      });
+      for (const cat of cats) counts[cat] = (counts[cat] ?? 0) + 1;
+      return c.env.DB.prepare("update skills set categories = ?1 where id = ?2").bind(JSON.stringify(cats), r.id);
+    });
+    if (batch.length > 0) await c.env.DB.batch(batch);
+  }
+  return c.json({ updated: rows.length, categories: counts });
 });
 
 app.post("/v1/admin/api-keys", async (c) => {

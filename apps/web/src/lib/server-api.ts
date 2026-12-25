@@ -42,6 +42,7 @@ export async function searchSkills(params: {
   q?: string;
   kind?: string;
   min_safety?: string;
+  category?: string;
   area?: string;
   license?: string;
   sort?: string;
