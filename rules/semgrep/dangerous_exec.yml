@@ -1,0 +1,50 @@
+rules:
+  - id: exec.curl-pipe-shell
+    severity: CRITICAL
+    message: "Flagged remote script piped directly into a shell interpreter (curl/wget | sh)."
+    languages: [generic]
+    metadata:
+      category: dangerous_execution
+      permissions: [uses_network, runs_commands]
+      score_severity: critical
+    pattern-regex: "(?i)(curl|wget)[^\\n|]{0,200}\\|\\s*(sudo\\s+)?(sh|bash|zsh|pwsh|powershell|python3?)"
+
+  - id: exec.base64-decode-exec
+    severity: CRITICAL
+    message: "Flagged base64 decoding combined with dynamic code execution."
+    languages: [generic]
+    metadata:
+      category: dangerous_execution
+      permissions: [runs_commands]
+      score_severity: critical
+    pattern-regex: "(?is)((base64\\.b64decode|atob\\(|Buffer\\.from\\([^\\n]*base64|base64\\s+(-d|--decode)).{0,220}(eval\\(|exec\\(|subprocess|os\\.system|child_process|\\|\\s*(sh|bash))|(eval\\(|exec\\(|subprocess\\.[A-Za-z_]+\\(|os\\.system\\().{0,120}(base64\\.b64decode|atob\\(|Buffer\\.from\\([^\\n]*base64))"
+
+  - id: exec.dynamic-eval-exec
+    severity: HIGH
+    message: "Flagged dynamic code execution via eval(), exec(), or Function()."
+    languages: [generic]
+    metadata:
+      category: dangerous_execution
+      permissions: [runs_commands]
+      score_severity: high
+    pattern-regex: "(?<![\\w.])(eval\\s*\\(|exec\\s*\\(|new\\s+Function\\s*\\(|__import__\\s*\\()"
+
+  - id: exec.destructive-delete
+    severity: HIGH
+    message: "Flagged recursive force-deletion command targeting broad paths."
+    languages: [generic]
+    metadata:
+      category: dangerous_execution
+      permissions: [runs_commands, writes_files]
+      score_severity: high
+    pattern-regex: "(?i)(rm\\s+-[a-z]*r[a-z]*f\\s+(/|~|\\$HOME|\\*)|Remove-Item[^\\n]*-Recurse[^\\n]*-Force)"
+
+  - id: exec.shell-command-invocation
+    severity: MEDIUM
+    message: "Invokes external shell or OS commands."
+    languages: [generic]
+    metadata:
+      category: dangerous_execution
+      permissions: [runs_commands]
+      score_severity: medium
+    pattern-regex: "(subprocess\\.(run|Popen|call|check_output)|os\\.system\\(|os\\.popen\\(|child_process|execSync\\(|spawnSync\\()"

@@ -1,0 +1,18 @@
+version: 1
+tests:
+  - id: csv-summary-basic
+    area: csv-analysis
+    prompt: "Compute count, mean, median, min, and max for the amount column in sales.csv and save summary.json."
+    fixtures:
+      - sales.csv
+    checks:
+      - type: file_exists
+        path: summary.json
+      - type: contains_text
+        path: summary.json
+        text: '"mean"'
+      - type: json_schema
+        path: summary.json
+        schema:
+          type: object
+          required: ["count", "mean", "median", "min", "max"]

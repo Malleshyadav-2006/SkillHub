@@ -1,0 +1,37 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Next.js / Cloudflare
+node_modules/
+.next/
+.cloudflare/
+.wrangler/
+.dev.vars*
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local data & secrets
+.env
+.env.local
+.env.*.local
+.skillhub-data/
+.skillhub/
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

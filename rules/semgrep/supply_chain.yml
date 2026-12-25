@@ -1,0 +1,30 @@
+rules:
+  - id: supply_chain.runtime-package-install
+    severity: MEDIUM
+    message: "Installs packages dynamically at runtime (pip install / npm install)."
+    languages: [generic]
+    metadata:
+      category: supply_chain
+      permissions: [installs_packages, uses_network, runs_commands]
+      score_severity: medium
+    pattern-regex: "(?i)(pip3?\\s+install\\b|npm\\s+install\\b|pnpm\\s+add\\b|yarn\\s+add\\b|cargo\\s+install\\b)"
+
+  - id: supply_chain.shell-true
+    severity: MEDIUM
+    message: "Flagged subprocess call with shell=True, which increases command injection risk."
+    languages: [generic]
+    metadata:
+      category: supply_chain
+      permissions: [runs_commands]
+      score_severity: medium
+    pattern-regex: "subprocess\\.[A-Za-z_]+\\([^)]*shell\\s*=\\s*True"
+
+  - id: supply_chain.unverified-tls
+    severity: HIGH
+    message: "Disables TLS certificate verification (verify=False or rejectUnauthorized: false)."
+    languages: [generic]
+    metadata:
+      category: supply_chain
+      permissions: [uses_network]
+      score_severity: high
+    pattern-regex: "(verify\\s*=\\s*False|rejectUnauthorized\\s*:\\s*false|NODE_TLS_REJECT_UNAUTHORIZED\\s*=\\s*['\"]?0|--insecure\\b|curl\\s+-[a-zA-Z]*k\\b)"

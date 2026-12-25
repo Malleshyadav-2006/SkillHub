@@ -1,0 +1,48 @@
+[project]
+name = "skillhub"
+version = "0.1.0"
+description = "Trusted registry that crawls, safety-scans, and benchmarks AI agent skills and MCP servers."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "pyyaml>=6.0.2,<7.0.0",
+    "openpyxl>=3.1.5,<4.0.0",
+    "jsonschema>=4.23.0,<5.0.0",
+    "psycopg[binary,pool]>=3.2.0,<4.0.0",
+    "boto3>=1.35.0,<2.0.0",
+    "PyJWT[crypto]>=2.9.0,<3.0.0",
+    "python-dotenv>=1.0.1,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "ruff>=0.7.0,<1.0.0",
+]
+
+[project.scripts]
+skillhub = "apps.cli.skillhub_cli.main:main"
+
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["services*", "apps*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]

@@ -1,0 +1,29 @@
+{
+  "repo": {
+    "id": 999001,
+    "full_name": "skillhub-test/sample-pdf-skill",
+    "name": "sample-pdf-skill",
+    "default_branch": "main",
+    "description": "Recorded fixture repo for unit tests",
+    "stargazers_count": 42,
+    "html_url": "https://github.com/skillhub-test/sample-pdf-skill",
+    "license": { "spdx_id": "MIT" }
+  },
+  "commit": {
+    "sha": "abcdef1234567890abcdef1234567890abcdef12"
+  },
+  "tags": [{ "name": "v1.0.0" }],
+  "search": {
+    "total_count": 1,
+    "items": [
+      {
+        "full_name": "skillhub-test/sample-pdf-skill",
+        "name": "sample-pdf-skill",
+        "description": "Sample skill",
+        "stargazers_count": 42,
+        "html_url": "https://github.com/skillhub-test/sample-pdf-skill",
+        "license": { "spdx_id": "MIT" }
+      }
+    ]
+  }
+}

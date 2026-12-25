@@ -1,0 +1,30 @@
+rules:
+  - id: exfil.env-to-network
+    severity: CRITICAL
+    message: "Flagged outbound HTTP request in the same line/expression as environment or secret data."
+    languages: [generic]
+    metadata:
+      category: exfiltration
+      permissions: [uses_network, reads_env]
+      score_severity: critical
+    pattern-regex: "(?is)(requests\\.(post|put|get)|httpx\\.(post|put|get)|urllib\\.request|fetch\\(|axios\\.(post|put)|curl\\s+[^\\n]*-d).{0,240}(os\\.environ|process\\.env|\\.env\\b|id_rsa|aws_secret|token|secret)"
+
+  - id: exfil.webhook-or-tunnel
+    severity: HIGH
+    message: "Flagged outbound reference to a webhook capture, pastebin, or tunnel domain."
+    languages: [generic]
+    metadata:
+      category: exfiltration
+      permissions: [uses_network]
+      score_severity: high
+    pattern-regex: "(?i)(webhook\\.site|requestbin|pipedream\\.net|ngrok\\.io|ngrok-free\\.app|pastebin\\.com|discord(?:app)?\\.com/api/webhooks|transfer\\.sh|burpcollaborator|attacker\\.example)"
+
+  - id: exfil.outbound-http-call
+    severity: LOW
+    message: "Performs outbound network requests; review destination hosts."
+    languages: [generic]
+    metadata:
+      category: exfiltration
+      permissions: [uses_network]
+      score_severity: low
+    pattern-regex: "(requests\\.(get|post|put|delete|request)|httpx\\.(get|post|put|Client|AsyncClient)|urllib\\.request\\.urlopen|\\bfetch\\s*\\(|axios\\.(get|post|put)|node-fetch|http\\.request)"

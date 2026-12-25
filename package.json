@@ -1,0 +1,12 @@
+{
+  "name": "skillhub-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "web:dev": "npm --prefix apps/web run dev",
+    "web:build": "npm --prefix apps/web run build",
+    "web:lint": "npm --prefix apps/web run lint",
+    "mcp:build": "npm --prefix apps/mcp run build",
+    "mcp:start": "npm --prefix apps/mcp run start"
+  }
+}

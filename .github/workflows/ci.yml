@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check services apps tests
+      - name: Golden set safety gate
+        run: python -m services.scanner.cli --verify-golden
+      - name: Pytest suite
+        run: pytest
+
+  cloudflare-and-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build API Worker (Hono + D1)
+        working-directory: apps/api-worker
+        run: npm install && npm run typecheck && npm run build
+      - name: Build MCP server
+        working-directory: apps/mcp
+        run: npm install && npm run typecheck && npm run build
+      - name: Build Next.js website (vinext + Next)
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+        run: npm install && npm run build:vinext && npm run build

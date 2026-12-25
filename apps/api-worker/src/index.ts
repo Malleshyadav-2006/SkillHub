@@ -1,0 +1,710 @@
+/**
+ * SkillHub REST API v1 running natively on Cloudflare Workers + D1.
+ * Full parity with apps/api (FastAPI), plus POST /v1/worker/ingest for Python crawler/scanner sync.
+ */
+
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { z } from "zod";
+import {
+  constantTimeTokenEqual,
+  extractBearer,
+  generateOpaqueToken,
+  hashApiKey,
+} from "./auth";
+import {
+  claimJob,
+  enqueueJob,
+  getSkillDetail,
+  getStats,
+  getVersionReport,
+  ingestScanPayload,
+  reapExpiredLeases,
+  recommendSkills,
+  resolveSkillRow,
+  saveTasksAndScores,
+  searchSkills,
+} from "./db";
+
+type WorkerEnv = {
+  DB: D1Database;
+  SCANNER_VERSION: string;
+  RULESET_VERSION: string;
+  ENVIRONMENT: string;
+  ADMIN_API_TOKEN?: string;
+  WORKER_API_TOKEN?: string;
+  API_KEY_PEPPER?: string;
+  CORS_ORIGINS?: string;
+};
+
+const REPO_RE = /^(?:https?:\/\/github\.com\/)?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
+
+const submitSchema = z.object({
+  source: z.enum(["github", "npm", "pypi", "mcp-registry"]).default("github"),
+  source_id: z.string().min(2).max(200),
+  kind: z.enum(["skill", "mcp_server"]).default("skill"),
+  notes: z.string().max(500).optional().nullable(),
+});
+
+const claimSchema = z.object({
+  skill_id: z.string().min(1).max(200),
+  github_username: z.string().min(1).max(80),
+  contact_email: z.string().max(160).optional().nullable(),
+  verification_method: z.enum(["repo_file", "github_oauth"]).default("repo_file"),
+  notes: z.string().max(500).optional().nullable(),
+});
+
+const takedownSchema = z.object({
+  source_id: z.string().min(1).max(200),
+  requester_name: z.string().min(1).max(120),
+  requester_email: z.string().min(3).max(160),
+  reason: z.string().min(10).max(2000),
+});
+
+const replySchema = z.object({
+  author_handle: z.string().min(1).max(80),
+  body: z.string().min(3).max(2000),
+});
+
+const workerClaimSchema = z.object({
+  worker_id: z.string().min(1).max(120),
+  job_types: z.array(z.enum(["summarize", "gen_tests", "run_tests"])).default(["summarize", "gen_tests", "run_tests"]),
+  lease_seconds: z.number().int().min(60).max(3600).default(900),
+});
+
+const workerHeartbeatSchema = z.object({
+  worker_id: z.string().min(1),
+  lease_seconds: z.number().int().min(60).max(3600).default(900),
+});
+
+const workerCompleteSchema = z.object({
+  worker_id: z.string().min(1),
+  summary: z.string().max(500).optional().nullable(),
+  tasks: z.array(z.record(z.string(), z.unknown())).default([]),
+  scores: z.array(z.record(z.string(), z.unknown())).default([]),
+});
+
+const workerFailSchema = z.object({
+  worker_id: z.string().min(1),
+  error: z.string().max(1000),
+});
+
+const ingestSchema = z.object({
+  source: z.enum(["github", "npm", "pypi", "mcp-registry", "local"]),
+  source_id: z.string().min(1).max(200),
+  kind: z.enum(["skill", "mcp_server"]),
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000).optional().nullable(),
+  license: z.string().max(80).optional().nullable(),
+  homepage: z.string().max(300).optional().nullable(),
+  stars: z.number().int().min(0).default(0),
+  commit_sha: z.string().min(4).max(64),
+  tag: z.string().max(80).optional().nullable(),
+  tree_hash: z.string().max(128).optional().nullable(),
+  snapshot_key: z.string().max(300).optional().nullable(),
+  size_bytes: z.number().int().min(0).default(0),
+  file_count: z.number().int().min(0).default(0),
+  declared_tools: z.array(z.string()).default([]),
+  scanner_version: z.string().default("1.0.0"),
+  ruleset_version: z.string().default("1.0.0"),
+  safety_score: z.number().int().min(0).max(100),
+  safety_grade: z.enum(["green", "yellow", "red"]),
+  permissions: z.record(z.string(), z.boolean()),
+  summary: z.string().max(500).optional().nullable(),
+  findings: z
+    .array(
+      z.object({
+        rule_id: z.string(),
+        category: z.string().optional(),
+        severity: z.enum(["info", "low", "medium", "high", "critical"]),
+        file_path: z.string().optional(),
+        line: z.number().int().optional(),
+        snippet_redacted: z.string().optional(),
+        message: z.string(),
+      }),
+    )
+    .default([]),
+  tasks: z
+    .array(
+      z.object({
+        task_key: z.string(),
+        area: z.string(),
+        origin: z.enum(["author", "generated", "template", "verified"]),
+        prompt: z.string(),
+        fixtures: z.array(z.string()).default([]),
+        checks: z.array(z.record(z.string(), z.unknown())).default([]),
+      }),
+    )
+    .default([]),
+  scores: z
+    .array(
+      z.object({
+        area: z.string(),
+        pass_rate: z.number(),
+        baseline_rate: z.number(),
+        lift: z.number(),
+        n_tasks: z.number().int(),
+        n_runs: z.number().int(),
+        consistency: z.number(),
+        confidence: z.enum(["low", "medium", "high"]),
+        label: z.enum(["Auto-tested", "Author-tested", "Verified"]).optional(),
+        agent: z.string().optional(),
+        model: z.string(),
+      }),
+    )
+    .default([]),
+});
+
+const adminStatusSchema = z.object({
+  status: z.enum(["active", "delisted", "takedown"]),
+  reason: z.string().max(500).default(""),
+});
+
+const adminRetrySchema = z.object({
+  job_id: z.number().int().optional().nullable(),
+});
+
+const adminApiKeySchema = z.object({
+  owner: z.string().min(1).max(120),
+  tier: z.enum(["free", "pro", "worker", "admin"]).default("free"),
+  rate_limit_per_min: z.number().int().min(10).max(6000).default(60),
+});
+
+const app = new Hono<{ Bindings: WorkerEnv }>();
+
+app.use("*", async (c, next) => {
+  const configured = c.env.CORS_ORIGINS;
+  const origin = configured
+    ? configured.split(",").map((s) => s.trim()).filter(Boolean)
+    : "*";
+  return cors({
+    origin,
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowHeaders: ["Authorization", "Content-Type", "X-API-Key"],
+  })(c, next);
+});
+
+app.use("*", async (c, next) => {
+  const start = Date.now();
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("X-Frame-Options", "DENY");
+  console.log(
+    JSON.stringify({
+      level: "INFO",
+      event: "http_request",
+      method: c.req.method,
+      path: new URL(c.req.url).pathname,
+      status: c.res.status,
+      duration_ms: Date.now() - start,
+    }),
+  );
+});
+
+app.onError((err, c) => {
+  console.error(
+    JSON.stringify({
+      level: "ERROR",
+      event: "unhandled_error",
+      path: new URL(c.req.url).pathname,
+      error: err instanceof Error ? err.message : String(err),
+    }),
+  );
+  return c.json({ error: { code: "http_500", message: "Internal server error" } }, 500);
+});
+
+app.notFound((c) => c.json({ error: { code: "http_404", message: "Not Found" } }, 404));
+
+async function verifyBearerSecret(authHeader: string | undefined, expected: string | undefined) {
+  if (!expected) return { ok: false, status: 503 as const, message: "Server token is not configured" };
+  const provided = extractBearer(authHeader);
+  if (!provided || !(await constantTimeTokenEqual(provided, expected))) {
+    return { ok: false, status: 401 as const, message: "Invalid token" };
+  }
+  return { ok: true as const };
+}
+
+async function checkOptionalApiKey(c: { req: { header: (n: string) => string | undefined }; env: WorkerEnv }) {
+  const raw = c.req.header("x-api-key");
+  if (!raw) return true;
+  const keyHash = await hashApiKey(raw, c.env.API_KEY_PEPPER ?? "");
+  const row = await c.env.DB
+    .prepare("select id, revoked from api_keys where key_hash = ?1")
+    .bind(keyHash)
+    .first<{ id: string; revoked: number }>();
+  if (!row || row.revoked) return false;
+  await c.env.DB
+    .prepare("update api_keys set last_used_at = ?1 where id = ?2")
+    .bind(new Date().toISOString(), row.id)
+    .run();
+  return true;
+}
+
+app.get("/", (c) =>
+  c.json({
+    service: "SkillHub API",
+    version: "1.0.0",
+    runtime: "cloudflare-workers",
+    backend: "d1",
+    scanner_version: c.env.SCANNER_VERSION || "1.0.0",
+    health: "/health",
+    endpoints: {
+      skills: "/v1/skills",
+      stats: "/v1/stats",
+      recommend: "/v1/recommend?task=csv",
+      submit: "/v1/submit",
+    },
+  }),
+);
+
+app.get("/health", async (c) => {
+  const ping = await c.env.DB.prepare("select count(*) as c from skills").first<{ c: number }>();
+  return c.json({
+    status: "ok",
+    backend: "d1",
+    runtime: "cloudflare-workers",
+    scanner_version: c.env.SCANNER_VERSION || "1.0.0",
+    skills_count: Number(ping?.c ?? 0),
+  });
+});
+
+app.get("/v1/skills", async (c) => {
+  if (!(await checkOptionalApiKey(c))) {
+    return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
+  }
+  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 24) || 24));
+  const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
+  const data = await searchSkills(c.env.DB, {
+    q: c.req.query("q") ?? "",
+    kind: c.req.query("kind") ?? "",
+    min_safety: c.req.query("min_safety") ?? "",
+    area: c.req.query("area") ?? "",
+    license: c.req.query("license") ?? "",
+    sort: c.req.query("sort") ?? "safety",
+    limit,
+    offset,
+  });
+  c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
+  return c.json(data);
+});
+
+app.get("/v1/recommend", async (c) => {
+  if (!(await checkOptionalApiKey(c))) {
+    return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
+  }
+  const task = c.req.query("task") ?? "";
+  const area = c.req.query("area") ?? "";
+  const minSafety = c.req.query("min_safety") === "green" ? "green" : "yellow";
+  const limit = Math.min(20, Math.max(1, Number(c.req.query("limit") ?? 5) || 5));
+  const items = await recommendSkills(c.env.DB, { task, area, min_safety: minSafety, limit });
+  c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
+  return c.json({
+    query: { task, area, min_safety: minSafety },
+    policy: "Red-grade skills are excluded from recommendations. Always review findings and get user approval before installing.",
+    items,
+  });
+});
+
+app.get("/v1/stats", async (c) => {
+  if (!(await checkOptionalApiKey(c))) {
+    return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
+  }
+  const stats = await getStats(c.env.DB);
+  c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
+  return c.json(stats);
+});
+
+// Supports both /v1/skills/:id and /v1/skills/:id/versions/:sha (including URL-encoded owner/repo)
+app.get("/v1/skills/*", async (c) => {
+  if (!(await checkOptionalApiKey(c))) {
+    return c.json({ error: { code: "http_401", message: "Invalid or revoked API key" } }, 401);
+  }
+  const rawRest = new URL(c.req.url).pathname.slice("/v1/skills/".length);
+  if (!rawRest) {
+    return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+  }
+  const marker = "/versions/";
+  const idx = rawRest.lastIndexOf(marker);
+  if (idx !== -1) {
+    const skillId = decodeURIComponent(rawRest.slice(0, idx));
+    const sha = decodeURIComponent(rawRest.slice(idx + marker.length));
+    const report = await getVersionReport(c.env.DB, skillId, sha);
+    if (!report) return c.json({ error: { code: "http_404", message: "Skill or version not found" } }, 404);
+    c.header("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    return c.json(report);
+  }
+  const skillId = decodeURIComponent(rawRest);
+  const detail = await getSkillDetail(c.env.DB, skillId);
+  if (!detail) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+  c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
+  return c.json(detail);
+});
+
+app.post("/v1/submit", async (c) => {
+  const parsed = submitSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid request payload", details: parsed.error.issues } }, 422);
+  }
+  const { source, kind, notes } = parsed.data;
+  let sourceId = parsed.data.source_id.trim();
+  if (source === "github") {
+    const m = REPO_RE.exec(sourceId);
+    if (!m) {
+      return c.json({ error: { code: "validation_error", message: "Provide a valid GitHub repo slug (owner/repo) or URL." } }, 422);
+    }
+    sourceId = m[1];
+  }
+  const job = await enqueueJob(c.env.DB, {
+    type: "fetch",
+    payload: { source, source_id: sourceId, kind, notes: notes ?? null, submitted_by_user: true },
+    dedupe_key: `fetch:${source}:${sourceId}`,
+    priority: 30,
+  });
+  return c.json(
+    {
+      accepted: true,
+      deduplicated: job === null,
+      source,
+      source_id: sourceId,
+      job_id: job?.id ?? null,
+      message: job ? "Queued for safe pinned-SHA fetch and static safety scan." : "This repository is already queued or indexed.",
+    },
+    202,
+  );
+});
+
+app.post("/v1/claim", async (c) => {
+  const parsed = claimSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid request payload", details: parsed.error.issues } }, 422);
+  }
+  const skill = await resolveSkillRow(c.env.DB, parsed.data.skill_id);
+  if (!skill) return c.json({ error: { code: "http_404", message: "Skill not found in registry" } }, 404);
+
+  const id = crypto.randomUUID();
+  const token = `skillhub-verify=${generateOpaqueToken()}`;
+  const now = new Date().toISOString();
+  await c.env.DB
+    .prepare(
+      `insert into claims (id, skill_id, github_username, contact_email, verification_method, verification_token, status, notes, created_at)
+       values (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
+    )
+    .bind(
+      id,
+      skill.id,
+      parsed.data.github_username,
+      parsed.data.contact_email ?? null,
+      parsed.data.verification_method,
+      token,
+      parsed.data.notes ?? null,
+      now,
+    )
+    .run();
+
+  const instructions =
+    parsed.data.verification_method === "repo_file"
+      ? `Commit a file named \`.well-known/skillhub-verify.txt\` containing \`${token}\` to the repository default branch, then request verification.`
+      : "Complete GitHub OAuth sign-in matching the repository owner account to verify this claim.";
+
+  return c.json(
+    {
+      claim: {
+        id,
+        skill_id: skill.id,
+        github_username: parsed.data.github_username,
+        contact_email: parsed.data.contact_email ?? null,
+        verification_method: parsed.data.verification_method,
+        verification_token: token,
+        status: "pending",
+        created_at: now,
+      },
+      instructions,
+    },
+    201,
+  );
+});
+
+app.post("/v1/takedown", async (c) => {
+  const parsed = takedownSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid request payload", details: parsed.error.issues } }, 422);
+  }
+  const skill = await resolveSkillRow(c.env.DB, parsed.data.source_id);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const trail = [{ at: now, action: "opened", by: parsed.data.requester_email }];
+  await c.env.DB
+    .prepare(
+      `insert into takedowns (id, skill_id, source_id, requester_name, requester_email, reason, status, audit_trail, created_at)
+       values (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8)`,
+    )
+    .bind(
+      id,
+      skill?.id ?? null,
+      parsed.data.source_id,
+      parsed.data.requester_name,
+      parsed.data.requester_email,
+      parsed.data.reason,
+      JSON.stringify(trail),
+      now,
+    )
+    .run();
+
+  return c.json(
+    {
+      takedown: { id, skill_id: skill?.id ?? null, source_id: parsed.data.source_id, status: "open", audit_trail: trail, created_at: now },
+      message: "Takedown request recorded with an audit trail for maintainer review.",
+    },
+    201,
+  );
+});
+
+app.post("/v1/findings/:findingId/replies", async (c) => {
+  const parsed = replySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid request payload", details: parsed.error.issues } }, 422);
+  }
+  const findingId = c.req.param("findingId");
+  const exists = await c.env.DB.prepare("select 1 from findings where id = ?1").bind(findingId).first();
+  if (!exists) return c.json({ error: { code: "http_404", message: "Finding not found" } }, 404);
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await c.env.DB
+    .prepare(
+      "insert into finding_replies (id, finding_id, author_handle, body, verified_owner, created_at) values (?1, ?2, ?3, ?4, 0, ?5)",
+    )
+    .bind(id, findingId, parsed.data.author_handle, parsed.data.body.slice(0, 2000), now)
+    .run();
+
+  return c.json(
+    { reply: { id, finding_id: findingId, author_handle: parsed.data.author_handle, body: parsed.data.body, verified_owner: false, created_at: now } },
+    201,
+  );
+});
+
+// ---------------- Worker routes (WORKER_API_TOKEN) ----------------
+
+app.post("/v1/worker/claim", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = workerClaimSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+  await reapExpiredLeases(c.env.DB);
+  const job = await claimJob(c.env.DB, parsed.data.worker_id, parsed.data.job_types, parsed.data.lease_seconds);
+  return c.json({ job });
+});
+
+app.post("/v1/worker/ingest", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = ingestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid scan payload", details: parsed.error.issues } }, 422);
+  }
+  const result = await ingestScanPayload(c.env.DB, parsed.data);
+  return c.json({ ok: true, ...result }, 201);
+});
+
+app.post("/v1/worker/jobs/:jobId/heartbeat", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = workerHeartbeatSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+  const jobId = Number(c.req.param("jobId"));
+  const leaseUntil = new Date(Date.now() + parsed.data.lease_seconds * 1000).toISOString();
+  const res = await c.env.DB
+    .prepare("update jobs set lease_until = ?1, updated_at = ?2 where id = ?3 and locked_by = ?4 and state = 'running'")
+    .bind(leaseUntil, new Date().toISOString(), jobId, parsed.data.worker_id)
+    .run();
+  if (!res.meta.changes) {
+    return c.json({ error: { code: "http_409", message: "Job lease lost or not owned by this worker" } }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+app.post("/v1/worker/jobs/:jobId/complete", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = workerCompleteSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+  const jobId = Number(c.req.param("jobId"));
+  const job = await c.env.DB.prepare("select payload from jobs where id = ?1").bind(jobId).first<{ payload: string }>();
+  if (job) {
+    const payload = JSON.parse(job.payload || "{}") as { version_id?: string };
+    if (payload.version_id) {
+      if (parsed.data.summary) {
+        await c.env.DB
+          .prepare("update versions set summary = ?1 where id = ?2")
+          .bind(parsed.data.summary.slice(0, 500), payload.version_id)
+          .run();
+      }
+      if (parsed.data.tasks.length > 0 || parsed.data.scores.length > 0) {
+        await saveTasksAndScores(c.env.DB, payload.version_id, parsed.data.tasks, parsed.data.scores);
+      }
+    }
+  }
+  await c.env.DB
+    .prepare("update jobs set state = 'done', lease_until = null, locked_by = null, updated_at = ?1 where id = ?2 and locked_by = ?3")
+    .bind(new Date().toISOString(), jobId, parsed.data.worker_id)
+    .run();
+  return c.json({ ok: true, job_id: jobId });
+});
+
+app.post("/v1/worker/jobs/:jobId/fail", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = workerFailSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+  const jobId = Number(c.req.param("jobId"));
+  const row = await c.env.DB
+    .prepare("select attempts, max_attempts from jobs where id = ?1")
+    .bind(jobId)
+    .first<{ attempts: number; max_attempts: number }>();
+  if (!row) return c.json({ ok: true, next_state: "missing" });
+
+  const now = new Date().toISOString();
+  if (row.attempts >= row.max_attempts) {
+    await c.env.DB
+      .prepare("update jobs set state = 'dead', last_error = ?1, lease_until = null, locked_by = null, updated_at = ?2 where id = ?3 and locked_by = ?4")
+      .bind(parsed.data.error.slice(0, 1000), now, jobId, parsed.data.worker_id)
+      .run();
+    return c.json({ ok: true, next_state: "dead" });
+  }
+  const delaySec = Math.min(3600, 15 * 2 ** Math.max(0, row.attempts - 1));
+  const runAfter = new Date(Date.now() + delaySec * 1000).toISOString();
+  await c.env.DB
+    .prepare("update jobs set state = 'queued', last_error = ?1, run_after = ?2, lease_until = null, locked_by = null, updated_at = ?3 where id = ?4 and locked_by = ?5")
+    .bind(parsed.data.error.slice(0, 1000), runAfter, now, jobId, parsed.data.worker_id)
+    .run();
+  return c.json({ ok: true, next_state: "queued" });
+});
+
+// ---------------- Admin routes (ADMIN_API_TOKEN) ----------------
+
+app.get("/v1/admin/jobs", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const state = c.req.query("state") ?? "";
+  const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+  const res = state
+    ? await c.env.DB.prepare("select * from jobs where state = ?1 order by id desc limit ?2").bind(state, limit).all()
+    : await c.env.DB.prepare("select * from jobs order by id desc limit ?1").bind(limit).all();
+  return c.json({
+    items: (res.results ?? []).map((r) => ({
+      ...r,
+      payload: JSON.parse(String((r as Record<string, unknown>).payload || "{}")),
+    })),
+  });
+});
+
+app.post("/v1/admin/jobs/retry", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = adminRetrySchema.safeParse(await c.req.json().catch(() => ({})));
+  const now = new Date().toISOString();
+  const res =
+    parsed.success && parsed.data.job_id !== undefined && parsed.data.job_id !== null
+      ? await c.env.DB
+          .prepare("update jobs set state = 'queued', attempts = 0, run_after = ?1, lease_until = null, locked_by = null, updated_at = ?1 where id = ?2 and state in ('dead', 'failed')")
+          .bind(now, parsed.data.job_id)
+          .run()
+      : await c.env.DB
+          .prepare("update jobs set state = 'queued', attempts = 0, run_after = ?1, lease_until = null, locked_by = null, updated_at = ?1 where state in ('dead', 'failed')")
+          .bind(now)
+          .run();
+  return c.json({ requeued: Number(res.meta.changes ?? 0) });
+});
+
+app.post("/v1/admin/requeue-outdated", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const sv = c.env.SCANNER_VERSION || "1.0.0";
+  const rv = c.env.RULESET_VERSION || "1.0.0";
+  const { results } = await c.env.DB
+    .prepare(
+      `select s.source, s.source_id, v.commit_sha
+       from versions v join skills s on s.id = v.skill_id
+       where s.status = 'active' and (v.scanner_version != ?1 or v.ruleset_version != ?2)`,
+    )
+    .bind(sv, rv)
+    .all<{ source: string; source_id: string; commit_sha: string }>();
+  let requeued = 0;
+  for (const r of results ?? []) {
+    const j = await enqueueJob(c.env.DB, {
+      type: "fetch",
+      payload: { source: r.source, source_id: r.source_id, commit_sha: r.commit_sha },
+      dedupe_key: `fetch:${r.source}:${r.source_id}:${r.commit_sha}:${sv}:${rv}`,
+    });
+    if (j) requeued += 1;
+  }
+  return c.json({ requeued, scanner_version: sv, ruleset_version: rv });
+});
+
+app.get("/v1/admin/takedowns", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const res = await c.env.DB.prepare("select * from takedowns order by created_at desc").all();
+  return c.json({
+    items: (res.results ?? []).map((r) => ({
+      ...r,
+      audit_trail: JSON.parse(String((r as Record<string, unknown>).audit_trail || "[]")),
+    })),
+  });
+});
+
+app.post("/v1/admin/skills/*/status", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = adminStatusSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+
+  const rawPath = new URL(c.req.url).pathname;
+  const skillId = decodeURIComponent(rawPath.slice("/v1/admin/skills/".length, -"/status".length));
+  const skill = await resolveSkillRow(c.env.DB, skillId);
+  if (!skill) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+
+  await c.env.DB
+    .prepare("update skills set status = ?1, status_reason = ?2, updated_at = ?3 where id = ?4")
+    .bind(parsed.data.status, parsed.data.reason, new Date().toISOString(), skill.id)
+    .run();
+  return c.json({ skill: { ...skill, status: parsed.data.status, status_reason: parsed.data.reason } });
+});
+
+app.post("/v1/admin/api-keys", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = adminApiKeySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: { code: "validation_error", message: "Invalid payload" } }, 422);
+
+  const rawKey = generateOpaqueToken("sh_");
+  const keyHash = await hashApiKey(rawKey, c.env.API_KEY_PEPPER ?? "");
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await c.env.DB
+    .prepare(
+      "insert into api_keys (id, key_hash, key_prefix, owner, tier, rate_limit_per_min, revoked, created_at) values (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+    )
+    .bind(id, keyHash, rawKey.slice(0, 10), parsed.data.owner, parsed.data.tier, parsed.data.rate_limit_per_min, now)
+    .run();
+
+  return c.json({
+    api_key: rawKey,
+    record: { id, key_prefix: rawKey.slice(0, 10), owner: parsed.data.owner, tier: parsed.data.tier, rate_limit_per_min: parsed.data.rate_limit_per_min, revoked: false, created_at: now },
+    warning: "Store this key now; SkillHub only stores its SHA-256 hash and cannot show it again.",
+  });
+});
+
+export default app;

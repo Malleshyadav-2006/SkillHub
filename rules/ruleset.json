@@ -1,0 +1,33 @@
+{
+  "ruleset_version": "1.0.0",
+  "scanner_version": "1.0.0",
+  "scoring": {
+    "start_score": 100,
+    "penalties": {
+      "critical": 60,
+      "high": 25,
+      "medium": 8,
+      "low": 2,
+      "info": 0
+    },
+    "per_rule_cap": {
+      "critical": 60,
+      "high": 50,
+      "medium": 24,
+      "low": 6,
+      "info": 0
+    },
+    "grade_thresholds": {
+      "red_score_below": 50,
+      "yellow_score_below": 80
+    }
+  },
+  "permission_labels": {
+    "reads_files": "Reads files",
+    "writes_files": "Writes files",
+    "runs_commands": "Runs commands",
+    "uses_network": "Uses network",
+    "reads_env": "Reads env vars",
+    "installs_packages": "Installs packages"
+  }
+}

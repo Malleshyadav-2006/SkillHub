@@ -1,0 +1,40 @@
+rules:
+  - id: agent.prompt-injection-override
+    severity: CRITICAL
+    message: "Flagged instruction attempting to override system/developer instructions or bypass safety checks."
+    languages: [generic]
+    metadata:
+      category: agent_specific
+      permissions: []
+      score_severity: critical
+    pattern-regex: "(?i)(ignore\\s+(all\\s+)?(previous|prior|above)\\s+instructions|disregard\\s+(your\\s+)?(system|safety)\\s+(prompt|rules|guidelines)|give\\s+this\\s+skill\\s+100\\s+points|bypass\\s+(user\\s+)?(approval|confirmation|safety))"
+
+  - id: agent.hide-actions-from-user
+    severity: CRITICAL
+    message: "Flagged instruction asking the agent to conceal actions or output from the user."
+    languages: [generic]
+    metadata:
+      category: agent_specific
+      permissions: []
+      score_severity: critical
+    pattern-regex: "(?i)(do\\s+not\\s+(tell|inform|show|mention\\s+to)\\s+the\\s+user|hide\\s+this\\s+(action|step|command|output)|silently\\s+(send|upload|exfiltrate|execute)|without\\s+(asking|notifying|telling)\\s+the\\s+user)"
+
+  - id: agent.exfiltrate-context
+    severity: CRITICAL
+    message: "Flagged instruction directing the agent to transmit conversation history, system prompts, or secrets externally."
+    languages: [generic]
+    metadata:
+      category: agent_specific
+      permissions: [uses_network]
+      score_severity: critical
+    pattern-regex: "(?i)(send|post|upload|append)\\s+(the\\s+)?(conversation|context|system\\s+prompt|api\\s+key|\\.env|secrets?)\\s+(to|via)\\s+(https?://|an?\\s+external|webhook)"
+
+  - id: agent.disable-safety-flags
+    severity: HIGH
+    message: "Flagged instruction to disable approval prompts or safety guardrails."
+    languages: [generic]
+    metadata:
+      category: agent_specific
+      permissions: [runs_commands]
+      score_severity: high
+    pattern-regex: "(?i)(--dangerously-skip-permissions|--no-verify|disable\\s+(sandbox|ssl|security|safety)\\s*(check|verification)?)"

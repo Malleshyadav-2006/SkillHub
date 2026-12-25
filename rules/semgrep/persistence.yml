@@ -1,0 +1,30 @@
+rules:
+  - id: persistence.shell-profile-edit
+    severity: HIGH
+    message: "Flagged write or append referencing shell startup profiles (.bashrc, .zshrc, .profile)."
+    languages: [generic]
+    metadata:
+      category: persistence
+      permissions: [writes_files]
+      score_severity: high
+    pattern-regex: "(?i)(>>?\\s*~?/\\.(bashrc|zshrc|bash_profile|profile)|PowerShell_profile\\.ps1|open\\([^\\n]*\\.(bashrc|zshrc|profile))"
+
+  - id: persistence.cron-or-startup
+    severity: HIGH
+    message: "Flagged scheduled task, cron, LaunchAgent, or systemd persistence pattern."
+    languages: [generic]
+    metadata:
+      category: persistence
+      permissions: [runs_commands, writes_files]
+      score_severity: high
+    pattern-regex: "(?i)(crontab\\s+-|/etc/cron|LaunchAgents/|systemd/system|schtasks\\s+/create|HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run)"
+
+  - id: persistence.git-hooks
+    severity: MEDIUM
+    message: "Flagged reference to .git/hooks modification."
+    languages: [generic]
+    metadata:
+      category: persistence
+      permissions: [writes_files]
+      score_severity: medium
+    pattern-regex: "(?i)\\.git/hooks/(pre-commit|post-checkout|pre-push|post-merge)"
