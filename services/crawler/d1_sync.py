@@ -1,26 +1,103 @@
-"""Push real static safety scan results into the Cloudflare Worker + D1 API.
+"""Multi-source, all-category SkillHub crawler & static scanner syncing directly to Cloudflare D1.
 
-Supports:
-  --seed-golden   Scan golden/ fixtures and ingest via POST /v1/worker/ingest
-  --crawl-github  Discover public GitHub repos (official API only), safely extract tarballs
-                  at pinned commit SHAs, scan statically without executing code, and ingest.
+Sources supported:
+  - GitHub Search API (25+ category queries covering skills & MCP servers, paginated)
+  - Curated Awesome Lists (official GitHub API README fetch, extracts owner/repo links)
+  - Official MCP Registry (https://registry.modelcontextprotocol.io/v0/servers, paginated)
+  - npm Registry (keywords:mcp-server, keywords:agent-skill, paginated)
+
+Safety & scale guarantees:
+  - Official APIs only; never scrapes HTML; never executes crawled code.
+  - Fetches GET /v1/worker/known-versions first to skip already-indexed unchanged repos.
+  - Safe archive extraction (max 25 MiB, zip-bomb ratio checks, blocks symlinks & traversal).
+  - Caps stored findings to the top 50 highest-severity signals per repo to respect D1 free-tier write limits.
+  - Concurrent tarball scanning with ThreadPoolExecutor.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import os
+import re
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import httpx
 
 from services.common.seed import _FIXTURE_CATALOG, REPO_ROOT
+from services.crawler.discovery import extract_github_repos_from_markdown
 from services.crawler.github_client import GitHubClient
 from services.crawler.metadata import parse_skill_metadata
 from services.crawler.safe_extract import UnsafeArchiveError, compute_tree_hash, safe_extract_tar
 from services.scanner.rules_engine import scan_directory
+
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+_NON_REPO_OWNERS = {
+    "topics", "features", "marketplace", "pricing", "enterprise", "explore",
+    "sponsors", "settings", "orgs", "about", "login", "signup", "notifications",
+    "search", "site", "security", "collections", "events", "trending", "apps",
+    "issues", "pulls", "discussions", "actions", "blog",
+}
+_GITHUB_REPO_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+
+# Broad multi-category discovery queries across skills & MCP servers
+GITHUB_CATEGORY_QUERIES: list[tuple[str, str]] = [
+    # Core skill ecosystems
+    ("filename:SKILL.md", "skill"),
+    ("topic:claude-skills", "skill"),
+    ("topic:agent-skills", "skill"),
+    ("topic:ai-agent-skills", "skill"),
+    ("topic:codex-skills", "skill"),
+    ("topic:cursor-rules", "skill"),
+    # Skill categories
+    ("SKILL.md pdf OR excel OR csv", "skill"),
+    ("SKILL.md database OR sql OR postgres", "skill"),
+    ("SKILL.md browser OR playwright OR scraping", "skill"),
+    ("SKILL.md github OR git OR pr", "skill"),
+    ("SKILL.md react OR frontend OR design", "skill"),
+    ("SKILL.md testing OR qa OR debug", "skill"),
+    ("SKILL.md security OR audit OR review", "skill"),
+    ("SKILL.md devops OR docker OR kubernetes OR cloud", "skill"),
+    ("SKILL.md docs OR markdown OR writing", "skill"),
+    ("SKILL.md data OR analytics OR research", "skill"),
+    # Core MCP server ecosystems
+    ("topic:mcp-server", "mcp_server"),
+    ("topic:model-context-protocol", "mcp_server"),
+    ("topic:fastmcp", "mcp_server"),
+    # MCP categories
+    ("mcp server postgres OR sqlite OR mysql OR mongodb", "mcp_server"),
+    ("mcp server browser OR puppeteer OR playwright", "mcp_server"),
+    ("mcp server slack OR discord OR email OR calendar OR notion", "mcp_server"),
+    ("mcp server search OR web OR fetch OR crawl", "mcp_server"),
+    ("mcp server filesystem OR git OR github OR gitlab", "mcp_server"),
+    ("mcp server memory OR rag OR vector OR knowledge", "mcp_server"),
+    ("mcp server aws OR cloudflare OR gcp OR azure OR docker", "mcp_server"),
+    ("mcp server finance OR stripe OR crypto OR stock", "mcp_server"),
+    ("mcp server figma OR blender OR unity OR design", "mcp_server"),
+]
+
+AWESOME_LIST_REPOS: list[tuple[str, str]] = [
+    ("punkpeye/awesome-mcp-servers", "mcp_server"),
+    ("wong2/awesome-mcp-servers", "mcp_server"),
+    ("ComposioHQ/awesome-claude-skills", "skill"),
+    ("VoltAgent/awesome-agent-skills", "skill"),
+    ("travisvn/awesome-claude-skills", "skill"),
+]
+
+
+def _normalize_repo_slug(owner: str, repo: str) -> str | None:
+    owner_clean = owner.strip()
+    repo_clean = repo.strip().rstrip(").,#/").removesuffix(".git")
+    if not owner_clean or not repo_clean:
+        return None
+    if owner_clean.lower() in _NON_REPO_OWNERS:
+        return None
+    if repo_clean.lower() in {"issues", "pulls", "wiki", "discussions", "releases", "actions", "blob", "tree"}:
+        return None
+    return f"{owner_clean}/{repo_clean}"
 
 
 def build_golden_payloads() -> list[dict[str, Any]]:
@@ -62,123 +139,429 @@ def build_golden_payloads() -> list[dict[str, Any]]:
     return payloads
 
 
-def crawl_and_scan_github(
-    *,
-    query: str,
-    kind: str,
-    limit: int,
-    token: str = "",
-    contact_email: str = "maintainer@skillhub.example",
-) -> list[dict[str, Any]]:
-    """Discover, pin SHA, safely extract, and statically scan public GitHub repositories."""
-    gh = GitHubClient(token=token, contact_email=contact_email)
-    payloads: list[dict[str, Any]] = []
+def fetch_known_versions(api_url: str, worker_token: str) -> dict[str, dict[str, Any]]:
+    """Fetch already-indexed source_id -> latest commit_sha map for fast dedupe."""
+    url = f"{api_url.rstrip('/')}/v1/worker/known-versions"
     try:
-        resp = gh.search_repositories(query, page=1, per_page=min(limit, 30))
-        items = (resp.data or {}).get("items", [])[:limit]
-        for item in items:
-            full_name = item.get("full_name")
-            if not full_name:
-                continue
-            try:
-                sha, tag = gh.resolve_head_sha(full_name, branch=item.get("default_branch"))
-                tar_bytes = gh.download_tarball(full_name, sha, max_bytes=15 * 1024 * 1024)
-                with tempfile.TemporaryDirectory(prefix="skillhub-d1-scan-") as tmp:
-                    extracted = safe_extract_tar(
-                        tar_bytes,
-                        tmp,
-                        max_archive_bytes=15 * 1024 * 1024,
-                        strip_top_dir=True,
+        resp = httpx.get(url, headers={"Authorization": f"Bearer {worker_token}"}, timeout=20.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"Loaded {data.get('count', 0)} existing skill(s) from D1 for dedupe.")
+            return data.get("known", {})
+    except httpx.HTTPError as exc:
+        print(f"WARN: could not fetch known versions ({exc}); proceeding without remote dedupe.", file=sys.stderr)
+    return {}
+
+
+def discover_all_candidates(
+    *,
+    token: str,
+    contact_email: str,
+    max_pages_per_query: int = 2,
+    include_github_search: bool = True,
+    include_awesome_lists: bool = True,
+    include_mcp_registry: bool = True,
+    include_npm: bool = True,
+    custom_query: str | None = None,
+    custom_kind: str = "mcp_server",
+    max_candidates: int = 1000,
+) -> list[dict[str, Any]]:
+    """Aggregate unique GitHub candidate repos from search, awesome lists, MCP Registry, and npm."""
+    seen: dict[str, dict[str, Any]] = {}
+
+    def add_candidate(slug: str, kind: str, **meta: Any) -> None:
+        key = slug.lower()
+        existing = seen.get(key)
+        if existing:
+            # Prefer mcp_server label if any source classifies it as MCP
+            if kind == "mcp_server":
+                existing["kind"] = "mcp_server"
+            if meta.get("stars", 0) > existing.get("stars", 0):
+                existing["stars"] = meta["stars"]
+            if not existing.get("description") and meta.get("description"):
+                existing["description"] = meta["description"]
+            return
+        seen[key] = {
+            "source_id": slug,
+            "kind": kind,
+            "name": meta.get("name") or slug.split("/")[-1],
+            "description": meta.get("description"),
+            "license": meta.get("license"),
+            "homepage": meta.get("homepage") or f"https://github.com/{slug}",
+            "stars": int(meta.get("stars") or 0),
+            "default_branch": meta.get("default_branch"),
+        }
+
+    gh = GitHubClient(token=token, contact_email=contact_email, max_retries=2)
+    try:
+        if custom_query:
+            queries = [(custom_query, custom_kind)]
+        elif include_github_search:
+            queries = GITHUB_CATEGORY_QUERIES
+        else:
+            queries = []
+
+        # 1. GitHub Search (paginated across all categories)
+        for query, kind in queries:
+            if len(seen) >= max_candidates * 2:
+                break
+            for page in range(1, max_pages_per_query + 1):
+                try:
+                    resp = gh.get_json(
+                        "/search/repositories",
+                        params={"q": query, "sort": "stars", "order": "desc", "page": page, "per_page": 100},
                     )
-                    meta = parse_skill_metadata(tmp, fallback_name=item.get("name") or full_name.split("/")[-1])
-                    scan = scan_directory(tmp, declared_tools=meta.declared_tools)
-                    resolved_kind = meta.kind if meta.kind else kind
-                    spdx = (item.get("license") or {}).get("spdx_id")
-                    desc = meta.description or item.get("description")
-                    payloads.append(
-                        {
-                            "source": "github",
-                            "source_id": full_name,
-                            "kind": resolved_kind,
-                            "name": meta.name,
-                            "description": (desc or "")[:1900] or None,
-                            "license": meta.license or (None if spdx == "NOASSERTION" else spdx),
-                            "homepage": item.get("html_url") or f"https://github.com/{full_name}",
-                            "stars": int(item.get("stargazers_count") or 0),
-                            "commit_sha": sha,
-                            "tag": tag,
-                            "tree_hash": extracted.tree_hash,
-                            "size_bytes": extracted.total_bytes,
-                            "file_count": extracted.file_count,
-                            "declared_tools": meta.declared_tools,
-                            "scanner_version": scan.scanner_version,
-                            "ruleset_version": scan.ruleset_version,
-                            "safety_score": scan.safety_score,
-                            "safety_grade": scan.safety_grade,
-                            "permissions": scan.permissions,
-                            "summary": None,
-                            "findings": [f.to_dict() for f in scan.findings[:200]],
-                            "tasks": [],
-                            "scores": [],
-                        }
-                    )
-                    print(f"SCAN {full_name}@{sha[:8]} -> {scan.safety_grade} {scan.safety_score}/100 ({len(scan.findings)} findings)")
-            except (UnsafeArchiveError, ValueError, httpx.HTTPError) as exc:
-                print(f"SKIP {full_name}: {exc}", file=sys.stderr)
+                    items = (resp.data or {}).get("items", []) or []
+                    for item in items:
+                        full_name = item.get("full_name")
+                        if not full_name:
+                            continue
+                        spdx = (item.get("license") or {}).get("spdx_id")
+                        add_candidate(
+                            full_name,
+                            kind,
+                            name=item.get("name"),
+                            description=item.get("description"),
+                            license=None if spdx == "NOASSERTION" else spdx,
+                            homepage=item.get("html_url"),
+                            stars=int(item.get("stargazers_count") or 0),
+                            default_branch=item.get("default_branch"),
+                        )
+                    print(f"DISCOVER github[{query}] p{page}: +{len(items)} (unique={len(seen)})")
+                    if len(items) < 100:
+                        break
+                except Exception as exc:
+                    print(f"WARN github search '{query}' p{page}: {exc}", file=sys.stderr)
+                    break
+
+        # 2. Awesome Lists (README fetched via official GitHub API)
+        if include_awesome_lists and not custom_query:
+            for list_repo, kind in AWESOME_LIST_REPOS:
+                try:
+                    resp = gh.get_json(f"/repos/{list_repo}/readme")
+                    encoded = (resp.data or {}).get("content", "")
+                    if not encoded:
+                        continue
+                    readme_md = base64.b64decode(encoded).decode("utf-8", errors="ignore")
+                    found = 0
+                    for raw_slug in extract_github_repos_from_markdown(readme_md):
+                        parts = raw_slug.split("/", 1)
+                        if len(parts) != 2:
+                            continue
+                        norm = _normalize_repo_slug(parts[0], parts[1])
+                        if norm and norm.lower() != list_repo.lower():
+                            add_candidate(norm, kind)
+                            found += 1
+                    print(f"DISCOVER awesome[{list_repo}]: {found} links (unique={len(seen)})")
+                except Exception as exc:
+                    print(f"WARN awesome list {list_repo}: {exc}", file=sys.stderr)
     finally:
         gh.close()
-    return payloads
+
+    # 3. Official MCP Registry (paginated)
+    if include_mcp_registry and not custom_query:
+        cursor: str | None = None
+        with httpx.Client(timeout=20.0) as client:
+            for page in range(1, 11):
+                try:
+                    params: dict[str, Any] = {"limit": 100}
+                    if cursor:
+                        params["cursor"] = cursor
+                    resp = client.get("https://registry.modelcontextprotocol.io/v0/servers", params=params)
+                    if resp.status_code != 200:
+                        break
+                    data = resp.json()
+                    servers = data.get("servers", []) or []
+                    added = 0
+                    for entry in servers:
+                        srv = entry.get("server") or entry
+                        repo_url = ((srv.get("repository") or {}).get("url") or "")
+                        match = _GITHUB_REPO_RE.search(repo_url)
+                        if match:
+                            norm = _normalize_repo_slug(match.group(1), match.group(2))
+                            if norm:
+                                add_candidate(
+                                    norm,
+                                    "mcp_server",
+                                    name=(srv.get("name") or "").split("/")[-1] or None,
+                                    description=srv.get("description"),
+                                    homepage=repo_url,
+                                )
+                                added += 1
+                    print(f"DISCOVER mcp-registry p{page}: +{added} GitHub repos (unique={len(seen)})")
+                    cursor = (data.get("metadata") or {}).get("nextCursor")
+                    if not cursor or not servers:
+                        break
+                except httpx.HTTPError as exc:
+                    print(f"WARN mcp-registry p{page}: {exc}", file=sys.stderr)
+                    break
+
+    # 4. npm Registry (paginated)
+    if include_npm and not custom_query:
+        with httpx.Client(timeout=20.0) as client:
+            for query in ("keywords:mcp-server", "keywords:model-context-protocol", "keywords:agent-skill"):
+                default_kind = "skill" if "skill" in query else "mcp_server"
+                for offset in (0, 100, 200):
+                    try:
+                        resp = client.get(
+                            "https://registry.npmjs.org/-/v1/search",
+                            params={"text": query, "size": 100, "from": offset},
+                        )
+                        if resp.status_code != 200:
+                            break
+                        objs = resp.json().get("objects", []) or []
+                        added = 0
+                        for obj in objs:
+                            pkg = obj.get("package") or {}
+                            repo_link = ((pkg.get("links") or {}).get("repository") or "")
+                            match = _GITHUB_REPO_RE.search(repo_link)
+                            if match:
+                                norm = _normalize_repo_slug(match.group(1), match.group(2))
+                                if norm:
+                                    add_candidate(
+                                        norm,
+                                        default_kind,
+                                        name=pkg.get("name"),
+                                        description=pkg.get("description"),
+                                        homepage=(pkg.get("links") or {}).get("npm") or f"https://github.com/{norm}",
+                                    )
+                                    added += 1
+                        print(f"DISCOVER npm[{query}] from={offset}: +{added} (unique={len(seen)})")
+                        if len(objs) < 100:
+                            break
+                    except httpx.HTTPError as exc:
+                        print(f"WARN npm '{query}': {exc}", file=sys.stderr)
+                        break
+
+    # Prioritize highest-star repos and entries with metadata first
+    ordered = sorted(seen.values(), key=lambda c: (c.get("stars", 0), 1 if c.get("description") else 0), reverse=True)
+    return ordered
+
+
+def _scan_one_candidate(
+    candidate: dict[str, Any],
+    *,
+    known: dict[str, dict[str, Any]],
+    token: str,
+    contact_email: str,
+    max_archive_bytes: int,
+    max_findings: int,
+    force_rescan: bool,
+) -> tuple[str, dict[str, Any] | None, str]:
+    full_name = candidate["source_id"]
+    key = f"github:{full_name.lower()}"
+    existing = known.get(key)
+
+    gh = GitHubClient(token=token, contact_email=contact_email, max_retries=2)
+    try:
+        sha, tag = gh.resolve_head_sha(full_name, branch=candidate.get("default_branch"))
+        if not force_rescan and existing and existing.get("commit_sha") == sha:
+            return full_name, None, f"unchanged@{sha[:8]}"
+
+        tar_bytes = gh.download_tarball(full_name, sha, max_bytes=max_archive_bytes)
+        with tempfile.TemporaryDirectory(prefix="skillhub-d1-scan-") as tmp:
+            extracted = safe_extract_tar(
+                tar_bytes,
+                tmp,
+                max_archive_bytes=max_archive_bytes,
+                strip_top_dir=True,
+            )
+            meta = parse_skill_metadata(tmp, fallback_name=candidate.get("name") or full_name.split("/")[-1])
+            scan = scan_directory(tmp, declared_tools=meta.declared_tools)
+
+            # Fix: never let default meta.kind="skill" overwrite an explicit MCP server classification
+            is_mcp = (
+                meta.kind == "mcp_server"
+                or candidate.get("kind") == "mcp_server"
+                or "mcp" in full_name.lower()
+                or "mcp" in (meta.name or "").lower()
+            )
+            resolved_kind = "mcp_server" if is_mcp else "skill"
+
+            # Keep top N highest-severity findings to protect D1 free-tier write quotas
+            top_findings = sorted(
+                scan.findings,
+                key=lambda f: (_SEVERITY_RANK.get(f.severity, 9), f.rule_id, f.file_path, f.line),
+            )[:max_findings]
+
+            desc = meta.description or candidate.get("description")
+            payload = {
+                "source": "github",
+                "source_id": full_name,
+                "kind": resolved_kind,
+                "name": meta.name,
+                "description": (desc or "")[:1900] or None,
+                "license": meta.license or candidate.get("license"),
+                "homepage": candidate.get("homepage") or f"https://github.com/{full_name}",
+                "stars": int(candidate.get("stars") or 0),
+                "commit_sha": sha,
+                "tag": tag,
+                "tree_hash": extracted.tree_hash,
+                "size_bytes": extracted.total_bytes,
+                "file_count": extracted.file_count,
+                "declared_tools": meta.declared_tools,
+                "scanner_version": scan.scanner_version,
+                "ruleset_version": scan.ruleset_version,
+                "safety_score": scan.safety_score,
+                "safety_grade": scan.safety_grade,
+                "permissions": scan.permissions,
+                "summary": None,
+                "findings": [f.to_dict() for f in top_findings],
+                "tasks": [],
+                "scores": [],
+            }
+            return full_name, payload, f"{resolved_kind} {scan.safety_grade} {scan.safety_score}/100 ({len(scan.findings)} findings)"
+    except (UnsafeArchiveError, ValueError, KeyError, httpx.HTTPError) as exc:
+        return full_name, None, f"SKIP: {exc}"
+    finally:
+        gh.close()
 
 
 def push_payloads(api_url: str, worker_token: str, payloads: list[dict[str, Any]]) -> int:
     url = f"{api_url.rstrip('/')}/v1/worker/ingest"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
     pushed = 0
+    failed = 0
     with httpx.Client(timeout=30.0) as client:
         for payload in payloads:
             resp = client.post(url, headers=headers, json=payload)
             if resp.status_code not in (200, 201):
-                print(f"FAIL {payload['name']}: {resp.status_code} {resp.text[:300]}", file=sys.stderr)
-                return 1
-            print(f"OK   {payload['name']} ({payload['safety_grade']} {payload['safety_score']}/100)")
+                print(f"FAIL {payload['source_id']}: {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+                failed += 1
+                continue
+            print(f"INGEST {payload['source_id']} [{payload['kind']}] ({payload['safety_grade']} {payload['safety_score']}/100)")
             pushed += 1
-    print(f"Synced {pushed} scanned version(s) to {api_url}.")
+    print(f"Done: synced {pushed} version(s), failed {failed}.")
+    return 0 if pushed > 0 or failed == 0 else 1
+
+
+def run_multi_source_crawl(
+    *,
+    api_url: str,
+    worker_token: str,
+    token: str,
+    contact_email: str,
+    max_repos: int,
+    max_pages: int,
+    workers: int,
+    max_archive_mb: int,
+    max_findings: int,
+    force_rescan: bool,
+    custom_query: str | None = None,
+    custom_kind: str = "mcp_server",
+    include_github_search: bool = True,
+    include_awesome_lists: bool = True,
+    include_mcp_registry: bool = True,
+    include_npm: bool = True,
+) -> int:
+    known = {} if force_rescan else fetch_known_versions(api_url, worker_token)
+    candidates = discover_all_candidates(
+        token=token,
+        contact_email=contact_email,
+        max_pages_per_query=max_pages,
+        include_github_search=include_github_search,
+        include_awesome_lists=include_awesome_lists,
+        include_mcp_registry=include_mcp_registry,
+        include_npm=include_npm,
+        custom_query=custom_query,
+        custom_kind=custom_kind,
+        max_candidates=max_repos,
+    )
+
+    # Pre-filter already-seen repos that we know exist so we prioritize brand-new discoveries
+    if not force_rescan:
+        unseen = [c for c in candidates if f"github:{c['source_id'].lower()}" not in known]
+        already_known = [c for c in candidates if f"github:{c['source_id'].lower()}" in known]
+        ordered = (unseen + already_known)[:max_repos]
+        print(f"Candidates: {len(candidates)} total unique | {len(unseen)} brand-new | processing {len(ordered)} (limit={max_repos})")
+    else:
+        ordered = candidates[:max_repos]
+        print(f"Candidates: {len(candidates)} total unique | force-rescanning {len(ordered)}")
+
+    if not ordered:
+        print("No candidates discovered.")
+        return 0
+
+    max_archive_bytes = max_archive_mb * 1024 * 1024
+    url = f"{api_url.rstrip('/')}/v1/worker/ingest"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    synced = 0
+    skipped = 0
+    failed = 0
+
+    with ThreadPoolExecutor(max_workers=workers) as pool, httpx.Client(timeout=30.0) as client:
+        futures = [
+            pool.submit(
+                _scan_one_candidate,
+                c,
+                known=known,
+                token=token,
+                contact_email=contact_email,
+                max_archive_bytes=max_archive_bytes,
+                max_findings=max_findings,
+                force_rescan=force_rescan,
+            )
+            for c in ordered
+        ]
+        for fut in as_completed(futures):
+            full_name, payload, status_msg = fut.result()
+            if payload is None:
+                skipped += 1
+                print(f"SKIP   {full_name}: {status_msg}")
+                continue
+            resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code in (200, 201):
+                synced += 1
+                print(f"OK     {full_name}: {status_msg}")
+            else:
+                failed += 1
+                print(f"FAIL   {full_name}: HTTP {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+
+    print(f"Crawl complete: synced={synced}, skipped={skipped}, failed={failed}.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Push real SkillHub scan results to Cloudflare D1 Worker")
+    parser = argparse.ArgumentParser(description="Multi-source SkillHub crawler & scanner -> Cloudflare D1")
     parser.add_argument("--api-url", default=os.getenv("SKILLHUB_API_URL", ""))
     parser.add_argument("--seed-golden", action="store_true", help="Scan golden/ and ingest into Worker D1")
-    parser.add_argument("--crawl-github", action="store_true", help="Crawl, safely scan, and ingest public GitHub repos")
-    parser.add_argument("--query", default="topic:mcp-server", help="GitHub search query")
+    parser.add_argument("--all-sources", action="store_true", help="Crawl ALL categories across GitHub, awesome lists, MCP Registry, and npm")
+    parser.add_argument("--crawl-github", action="store_true", help="Crawl a single GitHub query")
+    parser.add_argument("--query", default=None, help="Optional custom GitHub search query")
     parser.add_argument("--kind", choices=["skill", "mcp_server"], default="mcp_server")
-    parser.add_argument("--limit", type=int, default=5, help="Max repositories to crawl")
+    parser.add_argument("--max-repos", "--limit", dest="max_repos", type=int, default=200, help="Max repositories to scan per run")
+    parser.add_argument("--max-pages", type=int, default=2, help="Max GitHub Search pages (100/page) per category query")
+    parser.add_argument("--workers", type=int, default=6, help="Concurrent fetch & scan threads")
+    parser.add_argument("--max-archive-mb", type=int, default=25, help="Max tarball size in MiB")
+    parser.add_argument("--max-findings", type=int, default=50, help="Max findings stored per repo (highest severity first)")
+    parser.add_argument("--force-rescan", action="store_true", help="Re-scan even if commit SHA matches D1")
     args = parser.parse_args(argv)
 
     token = os.getenv("WORKER_API_TOKEN", "").strip()
     if not args.api_url or not token:
         parser.error("Provide --api-url (or SKILLHUB_API_URL) and set WORKER_API_TOKEN in environment.")
-    if not args.seed_golden and not args.crawl_github:
-        parser.error("Specify --seed-golden and/or --crawl-github.")
+    if not args.seed_golden and not args.all_sources and not args.crawl_github:
+        parser.error("Specify --seed-golden, --all-sources, and/or --crawl-github.")
 
-    payloads: list[dict[str, Any]] = []
+    rc = 0
     if args.seed_golden:
-        payloads.extend(build_golden_payloads())
-    if args.crawl_github:
-        payloads.extend(
-            crawl_and_scan_github(
-                query=args.query,
-                kind=args.kind,
-                limit=args.limit,
-                token=os.getenv("GITHUB_TOKEN", "").strip(),
-                contact_email=os.getenv("CRAWLER_CONTACT_EMAIL", "maintainer@skillhub.example").strip(),
-            )
+        rc = push_payloads(args.api_url, token, build_golden_payloads())
+    if args.all_sources or args.crawl_github:
+        rc = run_multi_source_crawl(
+            api_url=args.api_url,
+            worker_token=token,
+            token=os.getenv("GITHUB_TOKEN", "").strip(),
+            contact_email=os.getenv("CRAWLER_CONTACT_EMAIL", "maintainer@skillhub.example").strip(),
+            max_repos=args.max_repos,
+            max_pages=args.max_pages,
+            workers=args.workers,
+            max_archive_mb=args.max_archive_mb,
+            max_findings=args.max_findings,
+            force_rescan=args.force_rescan,
+            custom_query=args.query if args.crawl_github and not args.all_sources else None,
+            custom_kind=args.kind,
         )
-    if not payloads:
-        print("No repositories scanned.")
-        return 0
-    return push_payloads(args.api_url, token, payloads)
+    return rc
 
 
 if __name__ == "__main__":

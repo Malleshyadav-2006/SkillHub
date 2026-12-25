@@ -486,6 +486,40 @@ app.post("/v1/findings/:findingId/replies", async (c) => {
 
 // ---------------- Worker routes (WORKER_API_TOKEN) ----------------
 
+app.get("/v1/worker/known-versions", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const { results } = await c.env.DB
+    .prepare(
+      `select s.source, s.source_id, v.commit_sha, v.scanner_version, v.ruleset_version
+       from skills s
+       left join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha`,
+    )
+    .all<{
+      source: string;
+      source_id: string;
+      commit_sha: string | null;
+      scanner_version: string | null;
+      ruleset_version: string | null;
+    }>();
+
+  const known: Record<string, { commit_sha: string | null; scanner_version: string | null; ruleset_version: string | null }> = {};
+  for (const r of results ?? []) {
+    known[`${r.source}:${r.source_id.toLowerCase()}`] = {
+      commit_sha: r.commit_sha,
+      scanner_version: r.scanner_version,
+      ruleset_version: r.ruleset_version,
+    };
+  }
+  return c.json({
+    scanner_version: c.env.SCANNER_VERSION || "1.0.0",
+    ruleset_version: c.env.RULESET_VERSION || "1.0.0",
+    count: Object.keys(known).length,
+    known,
+  });
+});
+
 app.post("/v1/worker/claim", async (c) => {
   const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
   if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);

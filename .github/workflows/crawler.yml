@@ -2,8 +2,24 @@ name: Scheduled Discovery & Scan (Cloudflare D1)
 
 on:
   schedule:
-    - cron: "0 3 * * *"   # daily at 03:00 UTC
+    - cron: "0 */6 * * *"   # every 6 hours (gradually indexes all categories without hitting rate limits)
   workflow_dispatch:
+    inputs:
+      max_repos:
+        description: "Maximum NEW repositories to fetch, scan, and ingest this run"
+        required: false
+        default: "250"
+        type: string
+      max_pages:
+        description: "GitHub Search pages (100/page) per category query"
+        required: false
+        default: "2"
+        type: string
+      force_rescan:
+        description: "Re-scan repositories even if commit SHA is unchanged"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -11,6 +27,7 @@ permissions:
 jobs:
   crawl-and-sync-d1:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,12 +35,22 @@ jobs:
           python-version: "3.11"
       - name: Install scanner & crawler
         run: pip install -e .
-      - name: Crawl and scan GitHub MCP servers into Cloudflare D1
+      - name: Crawl all categories (GitHub Search + Awesome Lists + MCP Registry + npm)
         env:
           SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
           WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.CRAWLER_GITHUB_TOKEN || github.token }}
           CRAWLER_CONTACT_EMAIL: ${{ secrets.CRAWLER_CONTACT_EMAIL }}
         run: |
-          python -m services.crawler.d1_sync --crawl-github --query "topic:mcp-server" --kind mcp_server --limit 15
-          python -m services.crawler.d1_sync --crawl-github --query "filename:SKILL.md" --kind skill --limit 15
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_rescan }}" = "true" ]; then
+            FORCE_FLAG="--force-rescan"
+          fi
+          python -m services.crawler.d1_sync \
+            --all-sources \
+            --max-repos "${{ inputs.max_repos || '250' }}" \
+            --max-pages "${{ inputs.max_pages || '2' }}" \
+            --workers 6 \
+            --max-archive-mb 25 \
+            --max-findings 50 \
+            $FORCE_FLAG
