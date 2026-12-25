@@ -15,7 +15,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {
-      const err = await res.json();
+      const err = (await res.json()) as { error?: { message?: string } };
       msg = err?.error?.message || msg;
     } catch {
       // keep fallback

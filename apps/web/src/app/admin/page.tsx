@@ -37,8 +37,10 @@ export default function AdminPage() {
         fetch(`${API_BASE_URL}/v1/admin/takedowns`, { headers: headers() }),
       ]);
       if (!jRes.ok) throw new Error(`Auth failed (${jRes.status})`);
-      setJobs((await jRes.json()).items || []);
-      setTakedowns((await tRes.json()).items || []);
+      const jobsData = (await jRes.json()) as { items?: AdminJob[] };
+      const tdData = (await tRes.json()) as { items?: TakedownRow[] };
+      setJobs(jobsData.items || []);
+      setTakedowns(tdData.items || []);
       setStatus("Loaded");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Failed");
@@ -51,7 +53,7 @@ export default function AdminPage() {
       headers: headers(),
       body: JSON.stringify({}),
     });
-    const data = await res.json();
+    const data = (await res.json()) as { requeued?: number };
     setStatus(`Requeued ${data.requeued ?? 0} failed/dead job(s).`);
     await loadAll();
   };
@@ -61,7 +63,7 @@ export default function AdminPage() {
       method: "POST",
       headers: headers(),
     });
-    const data = await res.json();
+    const data = (await res.json()) as { requeued?: number; ruleset_version?: string };
     setStatus(`Requeued ${data.requeued ?? 0} version(s) for ruleset ${data.ruleset_version}.`);
     await loadAll();
   };
