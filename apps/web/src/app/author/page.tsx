@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CheckCircle2, KeyRound } from "lucide-react";
 import { submitClaim } from "@/lib/api";
 
 export default function AuthorPage() {
@@ -27,55 +28,58 @@ export default function AuthorPage() {
   };
 
   return (
-    <div className="space-y-8 max-w-3xl">
+    <div className="space-y-8 max-w-3xl animate-fade-in">
       <div className="space-y-2">
-        <h1 className="text-3xl font-bold text-white">For skill authors</h1>
-        <p className="text-sm text-[#8b95a7]">
-          Claim your indexed repository, add reproducible tests, reply to static findings, and request re-scans.
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">For skill authors</h1>
+        <p className="text-sm sm:text-base text-[#95a4ba]">
+          Claim your indexed repository, add reproducible evaluation tests, reply to static findings, and verify updates.
         </p>
       </div>
 
-      <form onSubmit={onSubmit} className="surface-card p-6 space-y-4">
-        <h2 className="text-lg font-semibold text-white">Claim a repository</h2>
+      <form onSubmit={onSubmit} className="surface-card p-6 sm:p-7 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <KeyRound className="h-5 w-5 text-sky-400" />
+          <h2 className="text-lg font-semibold text-white">Claim a repository</h2>
+        </div>
         <div className="grid sm:grid-cols-2 gap-4">
-          <label className="space-y-1 text-xs">
-            <span className="text-[#9aa5b6]">Skill name, UUID, or owner/repo</span>
+          <label className="space-y-1.5 text-xs block">
+            <span className="text-[#9aa7bc] font-medium">Skill name, UUID, or owner/repo</span>
             <input
               required
               value={skillId}
               onChange={(e) => setSkillId(e.target.value)}
               placeholder="csv-stats-helper"
-              className="w-full px-3 py-2 rounded-lg bg-[#090b0f] border border-[#2a3342] text-sm text-white focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white placeholder:text-[#5c6b82] focus:outline-none focus:border-sky-400 transition"
             />
           </label>
-          <label className="space-y-1 text-xs">
-            <span className="text-[#9aa5b6]">GitHub username</span>
+          <label className="space-y-1.5 text-xs block">
+            <span className="text-[#9aa7bc] font-medium">GitHub username</span>
             <input
               required
               value={githubUser}
               onChange={(e) => setGithubUser(e.target.value)}
               placeholder="octocat"
-              className="w-full px-3 py-2 rounded-lg bg-[#090b0f] border border-[#2a3342] text-sm text-white focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white placeholder:text-[#5c6b82] focus:outline-none focus:border-sky-400 transition"
             />
           </label>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
-          <label className="space-y-1 text-xs">
-            <span className="text-[#9aa5b6]">Contact email (optional)</span>
+          <label className="space-y-1.5 text-xs block">
+            <span className="text-[#9aa7bc] font-medium">Contact email (optional)</span>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full px-3 py-2 rounded-lg bg-[#090b0f] border border-[#2a3342] text-sm text-white focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white placeholder:text-[#5c6b82] focus:outline-none focus:border-sky-400 transition"
             />
           </label>
-          <label className="space-y-1 text-xs">
-            <span className="text-[#9aa5b6]">Verification method</span>
+          <label className="space-y-1.5 text-xs block">
+            <span className="text-[#9aa7bc] font-medium">Verification method</span>
             <select
               value={method}
               onChange={(e) => setMethod(e.target.value as "repo_file" | "github_oauth")}
-              className="w-full px-3 py-2 rounded-lg bg-[#090b0f] border border-[#2a3342] text-sm text-white focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400 transition"
             >
               <option value="repo_file">Commit verification file in repo</option>
               <option value="github_oauth">GitHub OAuth owner login</option>
@@ -84,27 +88,35 @@ export default function AuthorPage() {
         </div>
         <button
           type="submit"
-          className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#041019] text-sm font-semibold cursor-pointer"
+          className="px-5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-[#04111b] text-sm font-semibold transition cursor-pointer shadow-[0_1px_12px_rgba(56,189,248,0.28)]"
         >
           Generate claim token
         </button>
 
-        {result?.error && <p className="text-xs text-red-300">{result.error}</p>}
+        {result?.error && (
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">{result.error}</div>
+        )}
         {result?.instructions && (
-          <div className="p-4 rounded-lg bg-emerald-500/8 border border-emerald-500/30 space-y-2 text-xs text-emerald-200">
-            <p className="font-semibold">Verification initiated</p>
-            <p>{result.instructions}</p>
-            <code className="block font-mono-code bg-[#090b0f] p-2 rounded text-sky-300">{result.token}</code>
+          <div className="p-4 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/30 space-y-2 text-xs text-emerald-200">
+            <p className="font-semibold inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400" /> Verification initiated
+            </p>
+            <p className="text-emerald-100/90 leading-relaxed">{result.instructions}</p>
+            <code className="block font-mono-code bg-[#070a0f] border border-[#1d2534] p-3 rounded-lg text-sky-300 break-all">
+              {result.token}
+            </code>
           </div>
         )}
       </form>
 
-      <section className="surface-card p-6 space-y-3">
-        <h2 className="text-lg font-semibold text-white">Add author tests (`skillhub-tests.yaml`)</h2>
-        <p className="text-sm text-[#c8d0dc]">
+      <section className="surface-card p-6 sm:p-7 space-y-3">
+        <h2 className="text-lg font-semibold text-white">
+          Add author tests (<code className="font-mono-code text-sky-300 text-base">skillhub-tests.yaml</code>)
+        </h2>
+        <p className="text-sm text-[#b6c2d2] leading-relaxed">
           Commit a <code className="font-mono-code text-sky-300">skillhub-tests.yaml</code> file at the root of your repo to earn higher confidence scores.
         </p>
-        <pre className="text-xs font-mono-code bg-[#090b0f] border border-[#232a36] rounded-lg p-4 text-sky-200 overflow-x-auto">{`version: 1
+        <pre className="text-xs font-mono-code bg-[#070a0f] border border-[#1d2534] rounded-xl p-4 text-sky-200 overflow-x-auto leading-relaxed">{`version: 1
 tests:
   - id: pdf-table-basic
     area: tables
