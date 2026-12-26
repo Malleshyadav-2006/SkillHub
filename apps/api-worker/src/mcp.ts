@@ -1,6 +1,7 @@
 /**
  * Stateless Streamable HTTP MCP Server (JSON-RPC 2.0) hosted at POST /mcp.
- * Lets Claude Code, Cursor, Antigravity, Windsurf, and Cline connect with a single URL.
+ * Lets Claude Code, Cursor, Antigravity, Windsurf, and Cline analyze any task and
+ * pick the safest, highest-accuracy verified skill with explainable reasoning.
  */
 
 import { CATEGORY_LABELS } from "./categorizer";
@@ -17,13 +18,42 @@ const PROTOCOL_VERSION = "2025-03-26";
 
 const MCP_TOOLS = [
   {
+    name: "analyze_task",
+    description:
+      "PRIMARY TOOL FOR AGENTS: Given a user task in natural language, analyze the intent, expand domain synonyms, detect matching categories, and pick the #1 safest & highest-accuracy verified skill/MCP server with explainable `why_picked` evidence and runners-up. Red-grade skills are strictly excluded.",
+    inputSchema: {
+      type: "object",
+      required: ["task"],
+      properties: {
+        task: { type: "string", description: "Full natural-language task description from the user" },
+        min_safety: { type: "string", enum: ["green", "yellow"], default: "green" },
+        limit: { type: "integer", minimum: 1, maximum: 8, default: 3 },
+      },
+    },
+  },
+  {
+    name: "recommend_skills",
+    description:
+      "Recommend the best NON-RED skills/MCP servers for a coding or creative task. Ranked by task relevance, category match, synonym expansion, safety grade, benchmark lift, and GitHub stars — includes `match_score` and `why_picked`.",
+    inputSchema: {
+      type: "object",
+      required: ["task_description"],
+      properties: {
+        task_description: { type: "string", description: "What task you need help with" },
+        category: { type: "string", description: "Optional category slug filter" },
+        min_safety: { type: "string", enum: ["green", "yellow"], default: "yellow" },
+        limit: { type: "integer", minimum: 1, maximum: 10, default: 5 },
+      },
+    },
+  },
+  {
     name: "search_skills",
     description:
       "Search SkillHub for AI agent skills and MCP servers. Returns compact summaries with safety grades, categories, permissions, and pinned SHAs.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Keywords, e.g. 'pdf tables', 'playwright', 'postgres'" },
+        query: { type: "string", description: "Keywords, e.g. 'ffmpeg video', 'godot', 'code review', 'postgres'" },
         category: { type: "string", description: "Optional category slug (call list_categories to inspect all slugs)" },
         area: { type: "string", description: "Optional benchmark task area filter" },
         min_safety: { type: "string", enum: ["green", "yellow", "red"], description: "Maximum risk grade allowed" },
@@ -44,21 +74,6 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: "recommend_skills",
-    description:
-      "Recommend the best NON-RED skills/MCP servers for a coding task. Returns compact top matches ranked by safety grade, category/keyword relevance, and benchmark lift/confidence.",
-    inputSchema: {
-      type: "object",
-      required: ["task_description"],
-      properties: {
-        task_description: { type: "string", description: "What task you need help with" },
-        category: { type: "string", description: "Optional category slug filter" },
-        min_safety: { type: "string", enum: ["green", "yellow"], default: "yellow" },
-        limit: { type: "integer", minimum: 1, maximum: 10, default: 3 },
-      },
-    },
-  },
-  {
     name: "install_plan",
     description:
       "Return pinned-SHA, hash-verified install steps for a skill. Blocks red-grade versions by default. NEVER auto-install; always get explicit user approval first.",
@@ -72,7 +87,7 @@ const MCP_TOOLS = [
   },
   {
     name: "list_categories",
-    description: "List all indexed SkillHub categories with labels and active item counts.",
+    description: "List all 22+ indexed SkillHub categories with labels and active item counts.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -98,6 +113,7 @@ function compactSkill(item: SkillCardPayload) {
     confidence: ver?.performance.confidence ?? "untested",
     tested_with: ver?.performance.tested_with ?? "not yet evaluated",
     pinned_sha: ver?.commit_sha ?? null,
+    report_url: `https://skillhub-web.malleshyadav49712.workers.dev/skills/${encodeURIComponent(item.name)}`,
   };
 }
 
@@ -121,7 +137,6 @@ export async function handleMcpRequest(db: D1Database, body: unknown) {
     return { status: 400, payload: rpcError(null, -32600, "Invalid JSON-RPC request") };
   }
 
-  // Notifications have no id and expect HTTP 202 / empty body
   if (req.method === "notifications/initialized" || (req.id === undefined && req.method.startsWith("notifications/"))) {
     return { status: 202, payload: null };
   }
@@ -132,9 +147,9 @@ export async function handleMcpRequest(db: D1Database, body: unknown) {
       payload: rpcResult(req.id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "skillhub", version: "1.1.0" },
+        serverInfo: { name: "skillhub", version: "1.2.0" },
         instructions:
-          "Use recommend_skills or search_skills to discover safe AI agent skills and MCP servers. Never recommend red-grade versions. Always call install_plan and obtain explicit user approval before installing anything.",
+          "When given a user task, call `analyze_task` first to identify categories, rank safe skills by relevance/safety/benchmarks/stars, and inspect `why_picked`. Never recommend red-grade versions. Always call `install_plan` and get explicit user approval before installing anything.",
       }),
     };
   }
@@ -152,6 +167,43 @@ export async function handleMcpRequest(db: D1Database, body: unknown) {
     const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
 
     try {
+      if (toolName === "analyze_task" || toolName === "recommend_skills") {
+        const task = String(args.task ?? args.task_description ?? "").trim();
+        if (!task) {
+          return { status: 200, payload: rpcError(req.id, -32602, "Missing required argument: task / task_description") };
+        }
+        const defaultSafety = toolName === "analyze_task" ? "green" : "yellow";
+        const minSafety = args.min_safety === "green" || args.min_safety === "yellow" ? args.min_safety : defaultSafety;
+        const limit = Math.min(10, Math.max(1, Number(args.limit ?? 3) || 3));
+        const res = await recommendSkills(db, {
+          task,
+          category: String(args.category ?? ""),
+          min_safety: minSafety,
+          limit,
+        });
+        const ranked = res.items.map((r) => ({
+          ...compactSkill(r.card),
+          match_score: r.match_score,
+          matched_terms: r.matched_terms,
+          matched_categories: r.matched_categories,
+          confidence_level: r.confidence_level,
+          why_picked: r.why_picked,
+        }));
+        return {
+          status: 200,
+          payload: rpcResult(
+            req.id,
+            textContent({
+              policy: "Red-grade skills are never recommended. Always call install_plan and get user approval before installing.",
+              task_analysis: res.analysis,
+              top_pick: ranked[0] ?? null,
+              alternatives_count: res.alternatives_count,
+              items: ranked,
+            }),
+          ),
+        };
+      }
+
       if (toolName === "search_skills") {
         const res = await searchSkills(db, {
           q: String(args.query ?? ""),
@@ -190,30 +242,6 @@ export async function handleMcpRequest(db: D1Database, body: unknown) {
               })),
               areas: detail.version?.performance.areas ?? {},
               tree_hash: detail.version?.tree_hash ?? null,
-            }),
-          ),
-        };
-      }
-
-      if (toolName === "recommend_skills") {
-        const task = String(args.task_description ?? "").trim();
-        if (!task) return { status: 200, payload: rpcError(req.id, -32602, "Missing required argument: task_description") };
-        const minSafety = args.min_safety === "green" ? "green" : "yellow";
-        const limit = Math.min(10, Math.max(1, Number(args.limit ?? 3) || 3));
-        const items = await recommendSkills(db, {
-          task,
-          category: String(args.category ?? ""),
-          min_safety: minSafety,
-          limit,
-        });
-        const safeItems = items.filter((i) => i.version?.safety_grade !== "red");
-        return {
-          status: 200,
-          payload: rpcResult(
-            req.id,
-            textContent({
-              policy: "Red-grade skills are never recommended. Call install_plan and get user approval before installing.",
-              items: safeItems.map(compactSkill),
             }),
           ),
         };
@@ -297,7 +325,7 @@ export async function handleMcpRequest(db: D1Database, body: unknown) {
 
 export const MCP_INFO = {
   name: "skillhub-mcp",
-  version: "1.1.0",
+  version: "1.2.0",
   transport: "streamable-http",
   endpoint: "/mcp",
   protocol_version: PROTOCOL_VERSION,

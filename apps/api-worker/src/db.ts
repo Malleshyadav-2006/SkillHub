@@ -4,6 +4,7 @@
  */
 
 import { classifyCategories } from "./categorizer";
+import { rankSkillsForTask } from "./recommender";
 
 const GRADE_RANK: Record<string, number> = { green: 0, yellow: 1, red: 2 };
 const CONFIDENCE_RANK: Record<string, number> = { low: 0, medium: 1, high: 2 };
@@ -495,46 +496,15 @@ export async function recommendSkills(
   const data = await searchSkills(db, {
     min_safety: safeMax,
     category: opts.category,
-    limit: 500,
+    limit: 2000,
   });
-  const tokens = (opts.task ?? "")
-    .replace(/[,.]/g, " ")
-    .split(/\s+/)
-    .map((t) => t.toLowerCase())
-    .filter((t) => t.length > 2);
-  const targetArea = (opts.area ?? "").trim().toLowerCase();
-
-  const ranked: Array<{ score: number; card: SkillCardPayload }> = [];
-  for (const card of data.items) {
-    const ver = card.version;
-    if (!ver || ver.safety_grade === "red") continue;
-    const areas = ver.performance.areas as Record<string, { pass_rate: number; lift: number }>;
-    const hay = [card.name, card.description ?? "", card.categories.join(" "), ver.summary ?? "", Object.keys(areas).join(" ")]
-      .join(" ")
-      .toLowerCase();
-    const textHits = tokens.filter((tok) => hay.includes(tok)).length;
-
-    let areaScore = 0;
-    if (targetArea && targetArea in areas) {
-      areaScore = areas[targetArea].pass_rate * 60 + areas[targetArea].lift * 40;
-    } else if (Object.keys(areas).length > 0) {
-      const matched = Object.entries(areas)
-        .filter(([k]) => tokens.some((tok) => k.toLowerCase().includes(tok)))
-        .map(([, v]) => v);
-      const pool = matched.length > 0 ? matched : Object.values(areas);
-      const best = pool.reduce((acc, cur) => (cur.pass_rate + cur.lift > acc.pass_rate + acc.lift ? cur : acc));
-      areaScore = best.pass_rate * 45 + best.lift * 30;
-    }
-
-    if (tokens.length > 0 && textHits === 0 && !(targetArea && targetArea in areas) && !opts.category) continue;
-    const safetyBonus = ver.safety_grade === "green" ? 20 : 5;
-    const starsBonus = Math.min(10, Math.log10(Math.max(1, card.stars)) * 2.5);
-    const rankScore = areaScore + textHits * 12 + safetyBonus + starsBonus + (ver.safety_score ?? 0) * 0.1;
-    ranked.push({ score: rankScore, card });
-  }
-
-  ranked.sort((a, b) => b.score - a.score);
-  return ranked.slice(0, opts.limit ?? 5).map((r) => r.card);
+  return rankSkillsForTask(data.items, {
+    task: opts.task ?? "",
+    category: opts.category || undefined,
+    area: opts.area || undefined,
+    min_safety: safeMax,
+    limit: opts.limit ?? 5,
+  });
 }
 
 export async function getStats(db: D1Database) {

@@ -97,7 +97,7 @@ jobs:
           fi
           python -m services.crawler.d1_sync \
             --all-sources \
-            --max-repos "${{ inputs.max_repos || '250' }}" \
+            --max-repos "${{ inputs.max_repos || '350' }}" \
             --max-pages "${{ inputs.max_pages || '2' }}" \
             --workers 6 \
             --max-archive-mb 25 \

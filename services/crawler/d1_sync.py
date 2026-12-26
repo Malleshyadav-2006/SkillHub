@@ -55,40 +55,94 @@ GITHUB_CATEGORY_QUERIES: list[tuple[str, str]] = [
     ("topic:ai-agent-skills", "skill"),
     ("topic:codex-skills", "skill"),
     ("topic:cursor-rules", "skill"),
-    # Skill categories
-    ("SKILL.md pdf OR excel OR csv", "skill"),
-    ("SKILL.md database OR sql OR postgres", "skill"),
-    ("SKILL.md browser OR playwright OR scraping", "skill"),
-    ("SKILL.md github OR git OR pr", "skill"),
-    ("SKILL.md react OR frontend OR design", "skill"),
-    ("SKILL.md testing OR qa OR debug", "skill"),
-    ("SKILL.md security OR audit OR review", "skill"),
-    ("SKILL.md devops OR docker OR kubernetes OR cloud", "skill"),
-    ("SKILL.md docs OR markdown OR writing", "skill"),
-    ("SKILL.md data OR analytics OR research", "skill"),
+    # Skill categories (code, backend, mobile, optimization, review)
+    ("SKILL.md pdf OR excel OR csv OR powerpoint OR pptx", "skill"),
+    ("SKILL.md database OR sql OR postgres OR sqlite OR duckdb", "skill"),
+    ("SKILL.md browser OR playwright OR scraping OR firecrawl", "skill"),
+    ("SKILL.md github OR git OR pr OR changelog", "skill"),
+    ("SKILL.md react OR nextjs OR frontend OR tailwind", "skill"),
+    ("SKILL.md python OR fastapi OR django OR flask OR uv", "skill"),
+    ("SKILL.md android OR ios OR swift OR kotlin OR flutter", "skill"),
+    ("SKILL.md testing OR qa OR debug OR playwright OR pytest", "skill"),
+    ("SKILL.md \"code review\" OR refactor OR \"clean code\" OR lint", "skill"),
+    ("SKILL.md performance OR optimization OR profiling OR lighthouse OR bundle", "skill"),
+    ("SKILL.md security OR audit OR owasp OR pentest OR review", "skill"),
+    ("SKILL.md devops OR docker OR kubernetes OR cloudflare OR aws", "skill"),
+    ("SKILL.md docs OR markdown OR writing OR documentation", "skill"),
+    ("SKILL.md data OR analytics OR research OR jupyter", "skill"),
+    # Creative media: video editing, audio, graphics, 3D, design
+    ("SKILL.md video OR ffmpeg OR remotion OR subtitle OR editing", "skill"),
+    ("SKILL.md audio OR music OR whisper OR tts OR voice OR podcast", "skill"),
+    ("SKILL.md graphic OR photoshop OR illustrator OR canva OR logo OR poster OR lottie", "skill"),
+    ("SKILL.md figma OR blender OR 3d OR cad OR shader OR animation", "skill"),
+    # Game development
+    ("SKILL.md game OR unity OR godot OR unreal OR phaser OR bevy OR roblox", "skill"),
+    ("topic:unity-mcp OR topic:godot-mcp OR topic:blender-mcp", "mcp_server"),
+    # Science, biology, chemistry, math, academic research
+    ("SKILL.md science OR biology OR chemistry OR physics OR math", "skill"),
+    ("SKILL.md arxiv OR pubmed OR paper OR literature OR bioinformatics", "skill"),
+    # Writing, SEO, marketing, automation, legal, education
+    ("SKILL.md seo OR marketing OR copywriting OR blog OR newsletter", "skill"),
+    ("SKILL.md prompt OR \"prompt engineering\" OR langchain OR langgraph OR eval", "skill"),
+    ("SKILL.md n8n OR zapier OR automation OR workflow OR slack OR notion", "skill"),
+    ("SKILL.md legal OR contract OR finance OR accounting OR education", "skill"),
     # Core MCP server ecosystems
     ("topic:mcp-server", "mcp_server"),
     ("topic:model-context-protocol", "mcp_server"),
     ("topic:fastmcp", "mcp_server"),
     # MCP categories
-    ("mcp server postgres OR sqlite OR mysql OR mongodb", "mcp_server"),
-    ("mcp server browser OR puppeteer OR playwright", "mcp_server"),
-    ("mcp server slack OR discord OR email OR calendar OR notion", "mcp_server"),
-    ("mcp server search OR web OR fetch OR crawl", "mcp_server"),
+    ("mcp server postgres OR sqlite OR mysql OR mongodb OR duckdb", "mcp_server"),
+    ("mcp server browser OR puppeteer OR playwright OR firecrawl", "mcp_server"),
+    ("mcp server slack OR discord OR email OR calendar OR notion OR linear", "mcp_server"),
+    ("mcp server search OR web OR fetch OR crawl OR tavily OR exa", "mcp_server"),
     ("mcp server filesystem OR git OR github OR gitlab", "mcp_server"),
-    ("mcp server memory OR rag OR vector OR knowledge", "mcp_server"),
-    ("mcp server aws OR cloudflare OR gcp OR azure OR docker", "mcp_server"),
-    ("mcp server finance OR stripe OR crypto OR stock", "mcp_server"),
-    ("mcp server figma OR blender OR unity OR design", "mcp_server"),
+    ("mcp server memory OR rag OR vector OR knowledge OR qdrant", "mcp_server"),
+    ("mcp server aws OR cloudflare OR gcp OR azure OR docker OR kubernetes", "mcp_server"),
+    ("mcp server finance OR stripe OR crypto OR stock OR shopify", "mcp_server"),
+    ("mcp server figma OR canva OR photoshop OR image OR comfyui OR blender", "mcp_server"),
+    ("mcp server ffmpeg OR video OR audio OR whisper OR youtube OR spotify", "mcp_server"),
+    ("mcp server unity OR godot OR unreal OR roblox OR game", "mcp_server"),
+    ("mcp server arxiv OR pubmed OR scholarly OR chemistry OR biology OR science", "mcp_server"),
+    ("mcp server lighthouse OR performance OR sentry OR datadog OR grafana", "mcp_server"),
+    ("mcp server postman OR openapi OR graphql OR python OR fastapi", "mcp_server"),
+    ("mcp server n8n OR zapier OR airbnb OR maps OR weather", "mcp_server"),
+    ("mcp server \"code review\" OR eslint OR sonar OR security OR semgrep", "mcp_server"),
 ]
 
 AWESOME_LIST_REPOS: list[tuple[str, str]] = [
+    ("modelcontextprotocol/servers", "mcp_server"),
     ("punkpeye/awesome-mcp-servers", "mcp_server"),
     ("wong2/awesome-mcp-servers", "mcp_server"),
+    ("appcypher/awesome-mcp-servers", "mcp_server"),
     ("ComposioHQ/awesome-claude-skills", "skill"),
     ("VoltAgent/awesome-agent-skills", "skill"),
     ("travisvn/awesome-claude-skills", "skill"),
+    ("hesreallyhim/awesome-claude-code", "skill"),
+    ("PatrickJS/awesome-cursorrules", "skill"),
 ]
+
+_GENERIC_SKILL_NAMES = {
+    "image", "images", "document", "docs", "doc", "pdf", "data", "code", "skill", "skills",
+    "agent", "agents", "helper", "tool", "tools", "main", "index", "app", "api", "web",
+    "ui", "ux", "test", "tests", "search", "memory", "git", "github", "video", "audio",
+    "design", "review", "optimize", "server", "mcp", "default", "unnamed-skill", "claude",
+    "codex", "cursor", "setup", "init", "build", "run", "utils", "common", "core", "general",
+    "workflow", "guide", "assistant", "bot", "chat",
+}
+
+
+def _resolve_display_name(meta_name: str, full_name: str, has_root_skill_md: bool) -> str:
+    """Ensure repo titles stay relevant and non-generic (e.g., visual-skills instead of 'image')."""
+    repo_name = full_name.split("/")[-1].strip()
+    clean_meta = (meta_name or "").strip()
+    if not clean_meta:
+        return repo_name
+    low = clean_meta.lower()
+    if low in _GENERIC_SKILL_NAMES or len(clean_meta) < 4:
+        return repo_name
+    if not has_root_skill_md and len(clean_meta) < 8 and repo_name and repo_name.lower() != low:
+        return repo_name
+    return clean_meta
 
 
 def _normalize_repo_slug(owner: str, repo: str) -> str | None:
@@ -450,6 +504,8 @@ def _scan_one_candidate(
                 strip_top_dir=True,
             )
             meta = parse_skill_metadata(tmp, fallback_name=candidate.get("name") or full_name.split("/")[-1])
+            has_root_skill_md = (Path(tmp) / "SKILL.md").is_file() or (Path(tmp) / "skill.md").is_file()
+            display_name = _resolve_display_name(meta.name, full_name, has_root_skill_md)
             scan = scan_directory(tmp, declared_tools=meta.declared_tools)
 
             # Fix: never let default meta.kind="skill" overwrite an explicit MCP server classification
@@ -457,7 +513,7 @@ def _scan_one_candidate(
                 meta.kind == "mcp_server"
                 or candidate.get("kind") == "mcp_server"
                 or "mcp" in full_name.lower()
-                or "mcp" in (meta.name or "").lower()
+                or "mcp" in display_name.lower()
             )
             resolved_kind = "mcp_server" if is_mcp else "skill"
 
@@ -470,7 +526,7 @@ def _scan_one_candidate(
             desc = desc_cand or meta.description
             summary = _extract_plain_summary(tmp, fallback=desc)
             categories = classify_categories(
-                name=meta.name,
+                name=display_name,
                 source_id=full_name,
                 description=desc,
                 summary=summary,
@@ -480,7 +536,7 @@ def _scan_one_candidate(
                 "source": "github",
                 "source_id": full_name,
                 "kind": resolved_kind,
-                "name": meta.name,
+                "name": display_name,
                 "description": (desc or "")[:1900] or None,
                 "license": lic_cand or meta.license,
                 "homepage": (repo_meta or {}).get("homepage") or candidate.get("homepage") or f"https://github.com/{full_name}",

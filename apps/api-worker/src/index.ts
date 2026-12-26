@@ -316,12 +316,21 @@ app.get("/v1/recommend", async (c) => {
   const area = c.req.query("area") ?? "";
   const minSafety = c.req.query("min_safety") === "green" ? "green" : "yellow";
   const limit = Math.min(20, Math.max(1, Number(c.req.query("limit") ?? 5) || 5));
-  const items = await recommendSkills(c.env.DB, { task, category, area, min_safety: minSafety, limit });
+  const result = await recommendSkills(c.env.DB, { task, category, area, min_safety: minSafety, limit });
   c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
   return c.json({
-    query: { task, area, min_safety: minSafety },
+    query: { task, category: category || null, area: area || null, min_safety: minSafety },
+    task_analysis: result.analysis,
+    alternatives_count: result.alternatives_count,
     policy: "Red-grade skills are excluded from recommendations. Always review findings and get user approval before installing.",
-    items,
+    items: result.items.map((r) => ({
+      ...r.card,
+      match_score: r.match_score,
+      matched_terms: r.matched_terms,
+      matched_categories: r.matched_categories,
+      confidence_level: r.confidence_level,
+      why_picked: r.why_picked,
+    })),
   });
 });
 
@@ -374,7 +383,7 @@ async function readBoundedText(resp: Response, maxBytes: number): Promise<{ text
     merged.set(ch, offset);
     offset += ch.byteLength;
   }
-  return { text: new TextDecoder("utf-8", { fatal: false }).decode(merged), truncated };
+  return { text: new TextDecoder("utf-8").decode(merged), truncated };
 }
 
 async function fetchPinnedGitHubDoc(
@@ -936,6 +945,42 @@ app.post("/v1/admin/skills/*/status", async (c) => {
     .bind(parsed.data.status, parsed.data.reason, new Date().toISOString(), skill.id)
     .run();
   return c.json({ skill: { ...skill, status: parsed.data.status, status_reason: parsed.data.reason } });
+});
+
+const GENERIC_SKILL_NAMES = new Set([
+  "image", "images", "document", "docs", "doc", "pdf", "data", "code", "skill", "skills",
+  "agent", "agents", "helper", "tool", "tools", "main", "index", "app", "api", "web",
+  "ui", "ux", "test", "tests", "search", "memory", "git", "github", "video", "audio",
+  "design", "review", "optimize", "server", "mcp", "default", "unnamed-skill", "claude",
+  "codex", "cursor", "setup", "init", "build", "run", "utils", "common", "core", "general",
+  "workflow", "guide", "assistant", "bot", "chat",
+]);
+
+app.post("/v1/admin/normalize-titles", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const { results } = await c.env.DB
+    .prepare("select id, source, source_id, name from skills where source = 'github'")
+    .all<{ id: string; source: string; source_id: string; name: string }>();
+
+  const updates: D1PreparedStatement[] = [];
+  const renamed: Array<{ from: string; to: string; source_id: string }> = [];
+  for (const r of results ?? []) {
+    const repoName = r.source_id.split("/")[1] || "";
+    if (!repoName || r.source_id.toLowerCase().startsWith("skillhub-demo/")) continue;
+    const low = r.name.trim().toLowerCase();
+    if (GENERIC_SKILL_NAMES.has(low) || low.length < 4) {
+      if (repoName.toLowerCase() !== low) {
+        renamed.push({ from: r.name, to: repoName, source_id: r.source_id });
+        updates.push(c.env.DB.prepare("update skills set name = ?1 where id = ?2").bind(repoName, r.id));
+      }
+    }
+  }
+  for (let i = 0; i < updates.length; i += 50) {
+    await c.env.DB.batch(updates.slice(i, i + 50));
+  }
+  return c.json({ ok: true, renamed_count: renamed.length, renamed: renamed.slice(0, 50) });
 });
 
 app.post("/v1/admin/backfill-categories", async (c) => {

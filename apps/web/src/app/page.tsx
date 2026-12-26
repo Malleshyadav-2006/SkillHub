@@ -24,6 +24,7 @@ import {
 } from "@/components/Doodles";
 import { SearchBox } from "@/components/SearchBox";
 import { SkillCard } from "@/components/SkillCard";
+import { TaskMatcher } from "@/components/TaskMatcher";
 
 export const dynamic = "force-dynamic";
 
@@ -297,6 +298,9 @@ export default async function HomePage() {
         </section>
       )}
 
+      {/* AI Task Analyzer & Skill Picker */}
+      <TaskMatcher />
+
       {/* Browse by Category with Pastel Illustration Thumbnails */}
       {stats?.categories && Object.keys(stats.categories).length > 0 && (
         <section className="space-y-4">
@@ -466,8 +470,8 @@ skillhub audit  # checks lockfile`}</pre>
               <pre className="text-[11px] font-mono-code bg-[#111114] border-2 border-[#111114] rounded-xl p-3.5 text-[#A9DCFF] overflow-x-auto leading-relaxed mt-auto">{`POST https://skillhub-api
   .malleshyadav49712.workers.dev/mcp
 
-list_categories · search_skills
-recommend_skills · install_plan`}</pre>
+analyze_task · recommend_skills
+list_categories · install_plan`}</pre>
             </div>
 
             <div className="comic-card-sm p-4 bg-[#FFC6E3]/35 space-y-3 flex flex-col">
