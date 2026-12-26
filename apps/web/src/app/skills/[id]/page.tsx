@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Blocks, ExternalLink, History, ShieldAlert, ShieldCheck, Sparkles, Star } from "lucide-react";
-import { getSkillDetail, getSkillReadme } from "@/lib/server-api";
+import { getSkillArtwork } from "@/lib/artwork";
 import { categoryLabel } from "@/lib/categories";
+import { cleanSummary } from "@/lib/text";
+import { getSkillDetail, getSkillReadme } from "@/lib/server-api";
 import { AreaScoreBars } from "@/components/AreaScoreBars";
+import { SparkleDoodle, VerifiedCheckBadge } from "@/components/Doodles";
 import { FindingItem } from "@/components/FindingItem";
 import { GradeBadge } from "@/components/GradeBadge";
 import { InstallCommand } from "@/components/InstallCommand";
@@ -25,6 +28,15 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
   const findings = skill.findings || [];
   const tests = skill.tests || [];
   const isMcp = skill.kind === "mcp_server";
+  const art = getSkillArtwork(skill.name, skill.categories);
+  const gradeTone =
+    ver?.safety_grade === "green"
+      ? "lime"
+      : ver?.safety_grade === "yellow"
+        ? "yellow"
+        : ver?.safety_grade === "red"
+          ? "coral"
+          : "sky";
 
   const sevCounts = findings.reduce<Record<string, number>>((acc, f) => {
     acc[f.severity] = (acc[f.severity] || 0) + 1;
@@ -33,55 +45,63 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
 
   return (
     <div className="space-y-8 animate-fade-in">
-      <div className="flex items-center gap-2 text-xs text-[#7f8ca0]">
-        <Link href="/search" className="inline-flex items-center gap-1.5 hover:text-white transition">
-          <ArrowLeft className="h-3.5 w-3.5" /> Explore
+      {/* Breadcrumb bar */}
+      <div className="flex items-center justify-between gap-3">
+        <Link
+          href="/search"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border-2 border-[#111114] shadow-[2.5px_2.5px_0_#111114] text-xs font-extrabold text-[#111114] hover:bg-[#C8FA2E] transition"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 stroke-[2.5]" /> Back to Explore
         </Link>
-        <span>/</span>
-        <span className="font-mono-code text-[#c8d2e2] truncate">{skill.name}</span>
+        <span className="font-mono-code text-xs font-bold text-[#585d6b] truncate">
+          /{skill.name}
+        </span>
       </div>
 
-      {/* Hero Report Card */}
-      <section className="surface-card p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-3 max-w-2xl">
-          <div className="flex items-center gap-3 flex-wrap">
+      {/* HERO REPORT CARD — Inspired directly by reference middle + right screens */}
+      <section className="comic-card paper-dots-card p-5 sm:p-7 grid lg:grid-cols-12 gap-6 items-center relative overflow-hidden">
+        <SparkleDoodle className="hidden lg:block absolute top-4 right-5 w-8 h-8 pointer-events-none" fill="#C8FA2E" />
+
+        {/* Left: Framed High-Graphics Artwork */}
+        <div className="lg:col-span-5">
+          <div className="art-frame aspect-[4/3] w-full shadow-[4px_4px_0_#111114]" style={{ backgroundColor: art.tint }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={art.src} alt={art.alt} className="h-full w-full object-cover" />
             <div
-              className={`h-11 w-11 rounded-2xl border flex items-center justify-center shrink-0 ${
-                isMcp
-                  ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
-                  : "bg-sky-500/12 border-sky-400/30 text-sky-300"
-              }`}
+              className="absolute bottom-3 left-3 h-12 w-12 rounded-2xl border-[2.5px] border-[#111114] shadow-[3px_3px_0_#111114] flex items-center justify-center text-[#111114]"
+              style={{ background: art.avatarBg }}
             >
-              {isMcp ? <Blocks className="h-5 w-5" /> : <Sparkles className="h-5 w-5" />}
+              {isMcp ? <Blocks className="h-6 w-6 stroke-[2.3]" /> : <Sparkles className="h-6 w-6 stroke-[2.3]" />}
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">{skill.name}</h1>
-                <span className="text-[10px] font-mono-code uppercase px-2 py-0.5 rounded-full bg-[#141c2b] border border-[#243044] text-[#9aa7bc]">
-                  {isMcp ? "MCP Server" : "Skill"}
-                </span>
-                {ver?.tag && (
-                  <span className="text-[11px] font-mono-code px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-400/25 text-sky-300">
-                    {ver.tag}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-code text-[#7f8ca0] mt-1">
-                <span>{skill.source_id}</span>
-                <span className="inline-flex items-center gap-1 text-[#b6c2d2] tabular-nums">
-                  <Star className="h-3 w-3 text-amber-400 fill-amber-400/20" />
-                  {skill.stars.toLocaleString()}
-                </span>
-                <span>License: {skill.license || "unspecified"}</span>
-                <span>
-                  Scanner v{ver?.scanner_version || "?"} · rules v{ver?.ruleset_version || "?"}
-                </span>
-              </div>
+            <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white border-2 border-[#111114] shadow-[2px_2px_0_#111114] text-[10.5px] font-mono-code font-extrabold uppercase text-[#111114]">
+              {isMcp ? "MCP Server" : "AI Skill"}
+            </span>
+            {ver?.tag && (
+              <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold text-[#111114]">
+                {ver.tag}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Title, Bio, 3 Boxed Stats, Score Ring & Lime CTA */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">{skill.name}</h1>
+              <VerifiedCheckBadge tone={gradeTone} className="w-6 h-6 shrink-0" />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-code font-semibold text-[#585d6b]">
+              <span>@{skill.source_id}</span>
+              <span>· License: {skill.license || "unspecified"}</span>
+              <span>
+                · Scanner v{ver?.scanner_version || "?"} / rules v{ver?.ruleset_version || "?"}
+              </span>
             </div>
           </div>
 
-          <p className="text-sm sm:text-[15px] text-[#b9c6d8] leading-relaxed">
-            {ver?.summary || skill.description || "Inspect the pinned repository documentation below."}
+          <p className="text-sm sm:text-[15px] text-[#26272e] font-medium leading-relaxed">
+            {cleanSummary(ver?.summary, skill.description)}
           </p>
 
           {skill.categories && skill.categories.length > 0 && (
@@ -90,7 +110,7 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
                 <Link
                   key={slug}
                   href={`/search?category=${encodeURIComponent(slug)}`}
-                  className="text-[11px] font-mono-code px-2.5 py-0.5 rounded-full bg-sky-500/10 border border-sky-400/25 text-sky-200 hover:border-sky-400/60 transition"
+                  className="text-[11px] font-mono-code font-bold px-3 py-0.5 rounded-full bg-[#EFFFAD] border-2 border-[#111114] text-[#111114] hover:bg-[#C8FA2E] transition"
                 >
                   {categoryLabel(slug)}
                 </Link>
@@ -98,35 +118,61 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
             </div>
           )}
 
-          <div className="pt-1 flex flex-wrap items-center gap-2.5">
+          {/* 3 Chunky Boxed Stats + Safety Score Ring */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 pt-1">
+            <div className="grid grid-cols-3 gap-2.5 flex-1">
+              <div className="rounded-2xl border-2 border-[#111114] bg-white p-3 text-center">
+                <div className="text-base sm:text-lg font-extrabold font-mono-code tabular-nums text-[#111114] inline-flex items-center gap-1">
+                  <Star className="h-3.5 w-3.5 fill-[#FFE14D] stroke-[#111114] stroke-[2]" />
+                  {skill.stars.toLocaleString()}
+                </div>
+                <div className="text-[10px] font-bold text-[#585d6b] mt-0.5">Stars</div>
+              </div>
+              <div className="rounded-2xl border-2 border-[#111114] bg-white p-3 text-center">
+                <div className="text-base sm:text-lg font-extrabold font-mono-code tabular-nums text-[#111114]">
+                  {findings.length}
+                </div>
+                <div className="text-[10px] font-bold text-[#585d6b] mt-0.5">Findings</div>
+              </div>
+              <div className="rounded-2xl border-2 border-[#111114] bg-white p-3 text-center">
+                <div className="text-base sm:text-lg font-extrabold font-mono-code tabular-nums text-[#111114]">
+                  {ver?.file_count ?? "—"}
+                </div>
+                <div className="text-[10px] font-bold text-[#585d6b] mt-0.5">Files</div>
+              </div>
+            </div>
+
+            <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} size="lg" />
+          </div>
+
+          {/* Primary Action Row */}
+          <div className="pt-1 flex flex-wrap items-center gap-3">
             {skill.homepage && (
               <a
                 href={skill.homepage}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-[#04111b] transition"
+                className="flex-1 min-w-[180px] comic-btn-lime py-2.5 px-5 text-sm inline-flex items-center justify-center gap-2"
               >
-                View on GitHub <ExternalLink className="h-3.5 w-3.5" />
+                View on GitHub <ExternalLink className="h-4 w-4 stroke-[2.5]" />
               </a>
             )}
             <Link
               href={`/author?skill=${encodeURIComponent(skill.name)}`}
-              className="text-xs font-medium px-3.5 py-2 rounded-lg bg-[#131a27] border border-[#243044] hover:border-sky-400/45 text-[#d4dce8] transition"
+              className="comic-btn-white py-2.5 px-5 text-sm"
             >
               Claim / Request re-scan
             </Link>
           </div>
         </div>
-
-        <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} size="lg" />
       </section>
 
       {ver?.safety_grade === "red" && (
-        <div className="surface-card border-rose-500/40 bg-rose-500/[0.07] p-4 sm:p-5 flex items-start gap-3 text-sm text-rose-100">
-          <ShieldAlert className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
+        <div className="comic-card-sm bg-[#FFD1DA] p-4 sm:p-5 flex items-start gap-3 text-sm text-[#111114]">
+          <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 stroke-[2.5]" />
           <div>
-            <p className="font-semibold">Flagged with critical or high-severity static signals</p>
-            <p className="text-xs text-rose-200/80 mt-0.5 leading-relaxed">
+            <p className="font-extrabold">Flagged with critical or high-severity static signals</p>
+            <p className="text-xs font-medium mt-0.5 leading-relaxed">
               SkillHub reports automated rule evidence, not verdicts. The CLI and hosted MCP server exclude red-grade
               versions from recommendations by default.
             </p>
@@ -135,25 +181,25 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       )}
 
       {/* Install & Permissions */}
-      <div className="grid md:grid-cols-2 gap-4">
+      <div className="grid md:grid-cols-2 gap-5">
         <InstallCommand
           name={skill.name}
           pinnedSha={ver?.commit_sha || null}
           treeHash={ver?.tree_hash || null}
           grade={ver?.safety_grade || null}
         />
-        <div className="surface-card p-4 sm:p-5 space-y-3">
+        <div className="comic-card p-5 space-y-3.5 bg-white">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">Detected permissions</span>
-            <span className="text-[11px] font-mono-code text-[#7f8ca0] tabular-nums">
+            <span className="text-sm font-extrabold text-[#111114]">Detected permissions</span>
+            <span className="text-[11px] font-mono-code font-bold px-2.5 py-0.5 rounded-full bg-[#F4F6EE] border-2 border-[#111114] text-[#111114] tabular-nums">
               {ver?.permission_labels?.length || 0} label(s)
             </span>
           </div>
           <PermissionPills labels={ver?.permission_labels || []} />
           {ver?.declared_tools && ver.declared_tools.length > 0 && (
-            <p className="text-[11px] text-[#7f8ca0] pt-1 border-t border-[#1c2433]">
+            <p className="text-[11px] font-medium text-[#585d6b] pt-3 border-t-2 border-[#111114]/15">
               Declared tools:{" "}
-              <span className="font-mono-code text-[#c8d2e2]">{ver.declared_tools.join(", ")}</span>
+              <span className="font-mono-code font-bold text-[#111114]">{ver.declared_tools.join(", ")}</span>
             </p>
           )}
         </div>
@@ -162,7 +208,9 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       {/* What this repository does (README / SKILL.md) */}
       {readme && readme.docs.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-xl font-bold tracking-tight text-white">What this repository does</h2>
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">
+            What this <span className="marker-lime">repository</span> does
+          </h2>
           <ReadmeViewer
             docs={readme.docs}
             source={skill.source}
@@ -174,45 +222,49 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
 
       {/* Performance per area */}
       <section className="space-y-3">
-        <h2 className="text-xl font-bold tracking-tight text-white">Performance by task area</h2>
+        <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">Performance by task area</h2>
         <AreaScoreBars areas={ver?.performance.areas || {}} testedWith={ver?.performance.tested_with || null} />
       </section>
 
       {/* Findings */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-bold tracking-tight text-white">
-            Static safety findings <span className="text-[#7f8ca0] font-mono-code text-base">({findings.length})</span>
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">
+            Static safety findings{" "}
+            <span className="font-mono-code text-base text-[#585d6b]">({findings.length})</span>
           </h2>
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-code uppercase">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-code uppercase font-extrabold">
             {sevCounts.critical && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#FF6B86] border-2 border-[#111114] text-[#111114]">
                 {sevCounts.critical} critical
               </span>
             )}
             {sevCounts.high && (
-              <span className="px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-300">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#FFB36B] border-2 border-[#111114] text-[#111114]">
                 {sevCounts.high} high
               </span>
             )}
             {sevCounts.medium && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/30 text-amber-300">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#FFE14D] border-2 border-[#111114] text-[#111114]">
                 {sevCounts.medium} medium
               </span>
             )}
             {sevCounts.low && (
-              <span className="px-2 py-0.5 rounded-full bg-slate-500/12 border border-slate-500/30 text-slate-300">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#DCE5FF] border-2 border-[#111114] text-[#111114]">
                 {sevCounts.low} low
               </span>
             )}
           </div>
         </div>
         {findings.length === 0 ? (
-          <div className="surface-card p-5 flex items-center gap-3 text-sm text-emerald-300">
-            <ShieldCheck className="h-5 w-5 shrink-0" />
+          <div className="comic-card-sm bg-[#EFFFAD] p-5 flex items-center gap-3 text-sm font-bold text-[#111114]">
+            <ShieldCheck className="h-5 w-5 shrink-0 stroke-[2.5]" />
             <span>
               No static safety rules were triggered for commit{" "}
-              <code className="font-mono-code">{ver?.commit_sha.slice(0, 12)}</code>.
+              <code className="font-mono-code bg-white px-1.5 py-0.5 rounded border border-[#111114]">
+                {ver?.commit_sha.slice(0, 12)}
+              </code>
+              .
             </span>
           </div>
         ) : (
@@ -227,16 +279,18 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       {/* Tests used */}
       {tests.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-xl font-bold tracking-tight text-white">Evaluation tasks used ({tests.length})</h2>
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">Evaluation tasks used ({tests.length})</h2>
           <div className="grid gap-3">
             {tests.map((t) => (
-              <div key={t.id} className="surface-card p-4 space-y-1.5">
-                <div className="flex items-center gap-2 text-xs">
-                  <code className="font-mono-code text-sky-300">{t.task_key}</code>
-                  <span className="px-2 py-0.5 rounded-full bg-[#131a27] border border-[#232e42] text-[#9aa7bc]">{t.area}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">{t.origin}</span>
+              <div key={t.id} className="comic-card-sm p-4 space-y-1.5 bg-white">
+                <div className="flex items-center gap-2 text-xs flex-wrap">
+                  <code className="font-mono-code font-bold text-[#111114] bg-[#EFFFAD] px-2 py-0.5 rounded border border-[#111114]">
+                    {t.task_key}
+                  </code>
+                  <span className="px-2 py-0.5 rounded-full bg-[#F4F6EE] border border-[#111114] font-bold">{t.area}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#A9DCFF] border border-[#111114] font-bold">{t.origin}</span>
                 </div>
-                <p className="text-sm text-[#c8d2e2]">{t.prompt}</p>
+                <p className="text-sm font-medium text-[#26272e]">{t.prompt}</p>
               </div>
             ))}
           </div>
@@ -246,37 +300,37 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       {/* Version history */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <History className="h-5 w-5 text-[#7f8ca0]" />
-          <h2 className="text-xl font-bold tracking-tight text-white">Version history</h2>
+          <History className="h-5 w-5 text-[#111114] stroke-[2.5]" />
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">Version history</h2>
         </div>
-        <div className="surface-card overflow-x-auto">
+        <div className="comic-card overflow-x-auto bg-white">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#111722] text-[#7f8ca0] border-b border-[#1e2633]">
+            <thead className="bg-[#F4F6EE] text-[#111114] border-b-2 border-[#111114] font-extrabold">
               <tr>
-                <th className="px-4 py-3 font-medium">Commit SHA</th>
-                <th className="px-4 py-3 font-medium">Tag</th>
-                <th className="px-4 py-3 font-medium">Safety grade</th>
-                <th className="px-4 py-3 font-medium">Scanner / Rules</th>
-                <th className="px-4 py-3 font-medium">Scanned</th>
+                <th className="px-4 py-3">Commit SHA</th>
+                <th className="px-4 py-3">Tag</th>
+                <th className="px-4 py-3">Safety grade</th>
+                <th className="px-4 py-3">Scanner / Rules</th>
+                <th className="px-4 py-3">Scanned</th>
               </tr>
             </thead>
-            <tbody className="tabular-nums">
+            <tbody className="tabular-nums font-medium">
               {skill.version_history.map((v) => (
-                <tr key={v.commit_sha} className="border-b border-[#18202d] last:border-0 hover:bg-[#111722]/60 transition">
-                  <td className="px-4 py-3 font-mono-code text-sky-300">{v.commit_sha.slice(0, 12)}</td>
-                  <td className="px-4 py-3 font-mono-code text-[#c8d2e2]">{v.tag || "—"}</td>
+                <tr key={v.commit_sha} className="border-b border-[#111114]/15 last:border-0 hover:bg-[#FAFBF6]">
+                  <td className="px-4 py-3 font-mono-code font-bold text-[#111114]">{v.commit_sha.slice(0, 12)}</td>
+                  <td className="px-4 py-3 font-mono-code text-[#585d6b]">{v.tag || "—"}</td>
                   <td className="px-4 py-3">
                     <GradeBadge grade={v.safety_grade} score={v.safety_score} />
                     {v.grade_regression && (
-                      <span className="ml-2 text-[10px] text-rose-300 font-mono-code">
+                      <span className="ml-2 text-[10px] font-mono-code font-extrabold bg-[#FFD1DA] px-1.5 py-0.5 rounded border border-[#111114]">
                         regression from {v.previous_grade}
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono-code text-[#7f8ca0]">
+                  <td className="px-4 py-3 font-mono-code text-[#585d6b]">
                     {v.scanner_version} / {v.ruleset_version}
                   </td>
-                  <td className="px-4 py-3 text-[#7f8ca0]">
+                  <td className="px-4 py-3 text-[#585d6b]">
                     {v.scanned_at ? new Date(v.scanned_at).toLocaleDateString() : "pending"}
                   </td>
                 </tr>

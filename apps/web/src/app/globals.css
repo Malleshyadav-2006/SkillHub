@@ -1,44 +1,40 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 @import "tailwindcss";
 
 :root {
-  --bg: #06080c;
-  --surface: #0d1118;
-  --surface-elevated: #131924;
-  --surface-inset: #080b10;
-  --border: #1e2633;
-  --border-strong: #2d384b;
-  --text: #edf2f7;
-  --text-secondary: #b6c2d2;
-  --muted: #7f8ca0;
-  --accent: #38bdf8;
-  --green: #10b981;
-  --yellow: #f59e0b;
-  --red: #f43f5e;
+  --lime: #c8fa2e;
+  --lime-hover: #d5ff4a;
+  --lime-deep: #b3e815;
+  --lime-soft: #efffad;
+  --ink: #111114;
+  --ink-soft: #26272e;
+  --paper: #ffffff;
+  --paper-dots: #fafbf6;
+  --canvas: #f4f7ec;
+  --muted: #585d6b;
+  --muted-light: #767c8c;
+  --sky: #a9dcff;
+  --lavender: #d6c8ff;
+  --pink: #ffc6e3;
+  --mint: #aaf3ca;
+  --butter: #fff099;
+  --peach: #ffd2bd;
+  --coral: #ff6b86;
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
   scroll-behavior: smooth;
 }
 
 body {
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(ellipse 80% 45% at 50% -12%, rgba(56, 189, 248, 0.11), transparent 70%),
-    radial-gradient(ellipse 50% 35% at 90% 10%, rgba(16, 185, 129, 0.045), transparent 65%);
-  background-repeat: no-repeat;
-  color: var(--text);
-  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--paper-dots);
+  background-image: radial-gradient(rgba(17, 17, 20, 0.11) 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+  color: var(--ink);
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-}
-
-.bg-grid-mask {
-  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 85%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 85%);
 }
 
 .font-mono-code {
@@ -49,44 +45,201 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.surface-card {
-  background: linear-gradient(180deg, rgba(19, 25, 36, 0.78) 0%, rgba(13, 17, 24, 0.96) 100%);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 1px 2px rgba(0, 0, 0, 0.35);
+/* Signature electric-lime hero surface with organic blob curve */
+.lime-hero-surface {
+  background-color: var(--lime);
+  background-image:
+    radial-gradient(ellipse 58% 65% at 88% 12%, rgba(173, 232, 0, 0.72), transparent 72%),
+    radial-gradient(ellipse 50% 60% at 8% 92%, rgba(164, 224, 0, 0.58), transparent 70%),
+    radial-gradient(rgba(17, 17, 20, 0.08) 1.1px, transparent 1.1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
 }
 
-.surface-card-hover {
+.paper-dots-card {
+  background-color: #ffffff;
+  background-image: radial-gradient(rgba(17, 17, 20, 0.065) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+/* Marker highlight behind key headline words (matches reference) */
+.marker-lime {
+  position: relative;
+  display: inline-block;
+  z-index: 0;
+}
+.marker-lime::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  bottom: 0.06em;
+  height: 0.34em;
+  background: var(--lime);
+  border-radius: 999px;
+  z-index: -1;
+  transform: rotate(-0.8deg);
+}
+
+.marker-white {
+  position: relative;
+  display: inline-block;
+  z-index: 0;
+}
+.marker-white::after {
+  content: "";
+  position: absolute;
+  left: -5px;
+  right: -5px;
+  bottom: 0.06em;
+  height: 0.36em;
+  background: #ffffff;
+  border-radius: 999px;
+  z-index: -1;
+  transform: rotate(-0.9deg);
+}
+
+/* Neo-brutalist comic cards */
+.comic-card {
+  background-color: #ffffff;
+  border: 2.5px solid var(--ink);
+  border-radius: 22px;
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.comic-card-sm {
+  background-color: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: 3.5px 3.5px 0 var(--ink);
+}
+
+.comic-card-flat {
+  background-color: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+}
+
+.comic-card-hover {
   transition:
-    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 180ms ease;
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease;
 }
 
-.surface-card-hover:hover {
-  border-color: rgba(56, 189, 248, 0.36);
-  transform: translateY(-2px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
-    0 12px 30px -14px rgba(0, 0, 0, 0.75),
-    0 0 0 1px rgba(56, 189, 248, 0.08);
+.comic-card-hover:hover {
+  transform: translate(-2.5px, -2.5px);
+  box-shadow: 7.5px 7.5px 0 var(--ink);
 }
 
-.focus-ring {
+.comic-card-hover:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+/* Tactile comic buttons */
+.comic-btn-lime {
+  background-color: var(--lime);
+  color: var(--ink);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--ink);
+  font-weight: 800;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease;
+}
+
+.comic-btn-lime:hover {
+  background-color: var(--lime-hover);
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.comic-btn-lime:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1.5px 1.5px 0 var(--ink);
+}
+
+.comic-btn-white {
+  background-color: #ffffff;
+  color: var(--ink);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 3.5px 3.5px 0 var(--ink);
+  font-weight: 700;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease;
+}
+
+.comic-btn-white:hover {
+  background-color: var(--lime-soft);
+  transform: translate(-1.5px, -1.5px);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.comic-btn-white:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.comic-btn-ink {
+  background-color: var(--ink);
+  color: var(--lime);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 3.5px 3.5px 0 var(--lime);
+  font-weight: 800;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.comic-btn-ink:hover {
+  transform: translate(-1.5px, -1.5px);
+  box-shadow: 5px 5px 0 var(--lime);
+}
+
+.comic-input {
+  background-color: #ffffff;
+  color: var(--ink);
+  border: 2.5px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: 4px 4px 0 var(--ink);
+  transition: box-shadow 140ms ease, transform 140ms ease;
+}
+
+.comic-input:focus-within,
+.comic-input:focus {
   outline: none;
+  box-shadow: 5px 5px 0 var(--ink), 0 0 0 3px var(--lime);
 }
 
-.focus-ring:focus-visible {
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55);
+/* Pastel artwork frame inside cards */
+.art-frame {
+  border: 2px solid var(--ink);
+  border-radius: 15px;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Subtle floating bob for hero fanned cards */
+@keyframes floatGentle {
+  0%, 100% { transform: translateY(0px) rotate(-1deg); }
+  50% { transform: translateY(-6px) rotate(0.6deg); }
+}
+
+@keyframes floatGentleAlt {
+  0%, 100% { transform: translateY(0px) rotate(-9deg); }
+  50% { transform: translateY(-4px) rotate(-7.5deg); }
 }
 
 @keyframes fadeInUp {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -98,34 +251,52 @@ body {
   animation: fadeInUp 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-float {
+  animation: floatGentle 4.8s ease-in-out infinite;
+}
+
+.animate-float-alt {
+  animation: floatGentleAlt 5.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-in {
+  .animate-fade-in,
+  .animate-float,
+  .animate-float-alt {
     animation: none;
   }
-  .surface-card-hover {
-    transition: border-color 120ms ease;
+  .comic-card-hover,
+  .comic-btn-lime,
+  .comic-btn-white,
+  .comic-btn-ink {
+    transition: none;
   }
-  .surface-card-hover:hover {
+  .comic-card-hover:hover,
+  .comic-btn-lime:hover,
+  .comic-btn-white:hover,
+  .comic-btn-ink:hover {
     transform: none;
   }
 }
 
 ::selection {
-  background: rgba(56, 189, 248, 0.28);
-  color: #ffffff;
+  background: var(--lime);
+  color: var(--ink);
 }
 
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 11px;
+  height: 11px;
 }
 ::-webkit-scrollbar-track {
-  background: #06080c;
+  background: var(--paper-dots);
+  border-left: 2px solid var(--ink);
 }
 ::-webkit-scrollbar-thumb {
-  background: #232c3b;
+  background: var(--lime);
+  border: 2px solid var(--ink);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: var(--lime-hover);
 }

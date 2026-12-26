@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PlusCircle, ShieldAlert } from "lucide-react";
+import { ARTWORK } from "@/lib/artwork";
 import { submitRepo, submitTakedown } from "@/lib/api";
 
 export default function SubmitPage() {
@@ -47,26 +48,38 @@ export default function SubmitPage() {
   };
 
   return (
-    <div className="space-y-8 max-w-3xl animate-fade-in">
-      <div className="space-y-2">
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">Submit or opt out</h1>
-        <p className="text-sm sm:text-base text-[#95a4ba]">
-          Queue a public repository for pinned-SHA static scanning, or file an auditable delisting request.
-        </p>
+    <div className="space-y-7 max-w-4xl mx-auto animate-fade-in">
+      <div className="comic-card lime-hero-surface p-6 sm:p-8 grid sm:grid-cols-12 gap-5 items-center">
+        <div className="sm:col-span-8 space-y-2">
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">
+            Submit or <span className="marker-white">opt out</span>
+          </h1>
+          <p className="text-sm sm:text-base font-medium text-[#1b1e24]">
+            Queue a public repository for pinned-SHA static scanning, or file an auditable delisting request.
+          </p>
+        </div>
+        <div className="sm:col-span-4">
+          <div className="art-frame aspect-[4/3] bg-[#A9DCFF] shadow-[4px_4px_0_#111114]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={ARTWORK.devops.src} alt={ARTWORK.devops.alt} className="h-full w-full object-cover" />
+          </div>
+        </div>
       </div>
 
-      <form onSubmit={onSubmitRepo} className="surface-card p-6 sm:p-7 space-y-5">
+      <form onSubmit={onSubmitRepo} className="comic-card p-6 sm:p-7 space-y-5 bg-white">
         <div className="flex items-center gap-2.5">
-          <PlusCircle className="h-5 w-5 text-sky-400" />
-          <h2 className="text-lg font-semibold text-white">Submit a skill or MCP server</h2>
+          <div className="h-9 w-9 rounded-xl bg-[#C8FA2E] border-2 border-[#111114] flex items-center justify-center">
+            <PlusCircle className="h-5 w-5 text-[#111114] stroke-[2.5]" />
+          </div>
+          <h2 className="text-lg font-extrabold text-[#111114]">Submit a skill or MCP server</h2>
         </div>
         <div className="grid sm:grid-cols-3 gap-4">
           <label className="space-y-1.5 text-xs block">
-            <span className="text-[#9aa7bc] font-medium">Source</span>
+            <span className="text-[#111114] font-extrabold">Source</span>
             <select
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-semibold text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]"
             >
               <option value="github">GitHub</option>
               <option value="npm">npm</option>
@@ -75,68 +88,68 @@ export default function SubmitPage() {
             </select>
           </label>
           <label className="space-y-1.5 text-xs sm:col-span-2 block">
-            <span className="text-[#9aa7bc] font-medium">Repository (owner/repo or URL)</span>
+            <span className="text-[#111114] font-extrabold">Repository (owner/repo or URL)</span>
             <input
               required
               value={sourceId}
               onChange={(e) => setSourceId(e.target.value)}
               placeholder="owner/repo or https://github.com/owner/repo"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white placeholder:text-[#5c6b82] focus:outline-none focus:border-sky-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-semibold text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]"
             />
           </label>
         </div>
-        <div className="flex items-center gap-5 text-xs">
-          <label className="flex items-center gap-2 text-[#c8d2e2] cursor-pointer">
-            <input type="radio" name="kind" value="skill" checked={kind === "skill"} onChange={() => setKind("skill")} className="accent-sky-400" />
+        <div className="flex items-center gap-5 text-xs font-bold text-[#111114]">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="radio" name="kind" value="skill" checked={kind === "skill"} onChange={() => setKind("skill")} className="accent-[#111114]" />
             Skill
           </label>
-          <label className="flex items-center gap-2 text-[#c8d2e2] cursor-pointer">
-            <input type="radio" name="kind" value="mcp_server" checked={kind === "mcp_server"} onChange={() => setKind("mcp_server")} className="accent-sky-400" />
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="radio" name="kind" value="mcp_server" checked={kind === "mcp_server"} onChange={() => setKind("mcp_server")} className="accent-[#111114]" />
             MCP Server
           </label>
         </div>
-        <button
-          type="submit"
-          className="px-5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-[#04111b] text-sm font-semibold transition cursor-pointer shadow-[0_1px_12px_rgba(56,189,248,0.28)]"
-        >
+        <button type="submit" className="comic-btn-lime px-6 py-2.5 text-sm cursor-pointer">
           Queue for scan
         </button>
         {submitMsg && (
-          <p className={`text-xs ${submitMsg.ok ? "text-emerald-300" : "text-rose-300"}`}>{submitMsg.text}</p>
+          <p className={`text-xs font-bold px-3 py-2 rounded-xl border-2 border-[#111114] inline-block ${submitMsg.ok ? "bg-[#EFFFAD]" : "bg-[#FFD1DA]"}`}>
+            {submitMsg.text}
+          </p>
         )}
       </form>
 
-      <form id="takedown" onSubmit={onSubmitTakedown} className="surface-card p-6 sm:p-7 space-y-5">
+      <form id="takedown" onSubmit={onSubmitTakedown} className="comic-card p-6 sm:p-7 space-y-5 bg-white">
         <div className="flex items-center gap-2.5">
-          <ShieldAlert className="h-5 w-5 text-amber-400" />
-          <h2 className="text-lg font-semibold text-white">Takedown / opt-out request</h2>
+          <div className="h-9 w-9 rounded-xl bg-[#FFE14D] border-2 border-[#111114] flex items-center justify-center">
+            <ShieldAlert className="h-5 w-5 text-[#111114] stroke-[2.5]" />
+          </div>
+          <h2 className="text-lg font-extrabold text-[#111114]">Takedown / opt-out request</h2>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
           <label className="space-y-1.5 text-xs block">
-            <span className="text-[#9aa7bc] font-medium">Your name</span>
-            <input required value={tdName} onChange={(e) => setTdName(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400" />
+            <span className="text-[#111114] font-extrabold">Your name</span>
+            <input required value={tdName} onChange={(e) => setTdName(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-semibold text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]" />
           </label>
           <label className="space-y-1.5 text-xs block">
-            <span className="text-[#9aa7bc] font-medium">Email</span>
-            <input required type="email" value={tdEmail} onChange={(e) => setTdEmail(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400" />
+            <span className="text-[#111114] font-extrabold">Email</span>
+            <input required type="email" value={tdEmail} onChange={(e) => setTdEmail(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-semibold text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]" />
           </label>
         </div>
         <label className="block space-y-1.5 text-xs">
-          <span className="text-[#9aa7bc] font-medium">Skill name or source ID</span>
-          <input required value={tdSource} onChange={(e) => setTdSource(e.target.value)} placeholder="owner/repo" className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400" />
+          <span className="text-[#111114] font-extrabold">Skill name or source ID</span>
+          <input required value={tdSource} onChange={(e) => setTdSource(e.target.value)} placeholder="owner/repo" className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-semibold text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]" />
         </label>
         <label className="block space-y-1.5 text-xs">
-          <span className="text-[#9aa7bc] font-medium">Reason (min 10 characters)</span>
-          <textarea required minLength={10} rows={3} value={tdReason} onChange={(e) => setTdReason(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#070a0f] border border-[#243044] text-sm text-white focus:outline-none focus:border-sky-400" />
+          <span className="text-[#111114] font-extrabold">Reason (min 10 characters)</span>
+          <textarea required minLength={10} rows={3} value={tdReason} onChange={(e) => setTdReason(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAFBF6] border-2 border-[#111114] text-sm font-medium text-[#111114] focus:outline-none focus:ring-2 focus:ring-[#C8FA2E]" />
         </label>
-        <button
-          type="submit"
-          className="px-5 py-2.5 rounded-xl bg-[#182131] hover:bg-[#233047] border border-[#2e3c54] text-white text-sm font-semibold transition cursor-pointer"
-        >
+        <button type="submit" className="comic-btn-white px-6 py-2.5 text-sm cursor-pointer">
           Submit takedown request
         </button>
         {tdMsg && (
-          <p className={`text-xs ${tdMsg.ok ? "text-emerald-300" : "text-rose-300"}`}>{tdMsg.text}</p>
+          <p className={`text-xs font-bold px-3 py-2 rounded-xl border-2 border-[#111114] inline-block ${tdMsg.ok ? "bg-[#EFFFAD]" : "bg-[#FFD1DA]"}`}>
+            {tdMsg.text}
+          </p>
         )}
       </form>
     </div>

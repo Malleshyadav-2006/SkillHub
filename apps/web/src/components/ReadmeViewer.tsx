@@ -11,7 +11,7 @@ function resolveSafeUrl(rawHref: string | undefined, source: string, sourceId: s
   const trimmed = rawHref.trim();
   if (trimmed.startsWith("#")) return trimmed;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null; // block javascript:, data:, vbscript:, etc.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
   if (source === "github" && sha && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(sourceId)) {
     const cleanPath = trimmed.replace(/^\.?\//, "");
     return `https://github.com/${sourceId}/blob/${sha}/${cleanPath}`;
@@ -51,11 +51,13 @@ export function ReadmeViewer({
   const displayMarkdown = !isLong || expanded ? current.markdown : `${current.markdown.slice(0, 2600)}\n\n...`;
 
   return (
-    <div className="surface-card overflow-hidden">
-      <div className="px-4 py-3 bg-[#151a24] border-b border-[#232a36] flex flex-wrap items-center justify-between gap-3">
+    <div className="comic-card overflow-hidden bg-white">
+      <div className="px-4 py-3 bg-[#F4F6EE] border-b-2 border-[#111114] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <BookOpen className="h-4 w-4 text-sky-400" />
-          <span className="text-xs font-semibold text-white">Documentation</span>
+          <div className="h-7 w-7 rounded-lg bg-[#A9DCFF] border-2 border-[#111114] flex items-center justify-center">
+            <BookOpen className="h-3.5 w-3.5 text-[#111114] stroke-[2.5]" />
+          </div>
+          <span className="text-xs font-extrabold text-[#111114]">Documentation</span>
           <div className="flex items-center gap-1 ml-1">
             {docs.map((doc, idx) => (
               <button
@@ -65,10 +67,10 @@ export function ReadmeViewer({
                   setActiveIdx(idx);
                   setExpanded(false);
                 }}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-mono-code border transition cursor-pointer ${
+                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-code font-bold border-2 transition cursor-pointer ${
                   idx === activeIdx
-                    ? "bg-sky-500/15 border-sky-400/40 text-sky-200"
-                    : "border-[#232a36] text-[#8b95a7] hover:text-white"
+                    ? "bg-[#C8FA2E] border-[#111114] text-[#111114]"
+                    : "bg-white border-[#111114]/30 text-[#585d6b] hover:border-[#111114] hover:text-[#111114]"
                 }`}
               >
                 {doc.filename}
@@ -77,48 +79,48 @@ export function ReadmeViewer({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-[#8b95a7]">
+        <div className="flex items-center gap-3 text-[11px] font-bold text-[#585d6b]">
           {commitSha && <span className="font-mono-code hidden sm:inline">pinned @{commitSha.slice(0, 8)}</span>}
           {current.source_url && (
             <a
               href={current.source_url}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 transition"
+              className="inline-flex items-center gap-1 text-[#111114] underline decoration-2 decoration-[#C8FA2E] underline-offset-4"
             >
-              Open on GitHub <ExternalLink className="h-3 w-3" />
+              Open on GitHub <ExternalLink className="h-3 w-3 stroke-[2.5]" />
             </a>
           )}
         </div>
       </div>
 
-      <div className="p-5 sm:p-6 text-sm text-[#cdd6e5] leading-relaxed space-y-3 overflow-x-auto">
+      <div className="p-5 sm:p-6 text-sm text-[#26272e] leading-relaxed space-y-3 overflow-x-auto">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
-            h1: ({ children }) => <h1 className="text-xl sm:text-2xl font-bold text-white pb-2 border-b border-[#232a36] mt-2">{children}</h1>,
-            h2: ({ children }) => <h2 className="text-lg font-semibold text-white pt-3 pb-1 border-b border-[#1d232e]">{children}</h2>,
-            h3: ({ children }) => <h3 className="text-base font-semibold text-[#eef3fa] pt-2">{children}</h3>,
-            h4: ({ children }) => <h4 className="text-sm font-semibold text-[#dbe4f2] pt-1">{children}</h4>,
-            p: ({ children }) => <p className="text-sm text-[#c8d2e2] leading-relaxed">{children}</p>,
-            ul: ({ children }) => <ul className="list-disc pl-5 space-y-1 text-sm text-[#c8d2e2]">{children}</ul>,
-            ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1 text-sm text-[#c8d2e2]">{children}</ol>,
+            h1: ({ children }) => <h1 className="text-xl sm:text-2xl font-extrabold text-[#111114] pb-2 border-b-2 border-[#111114] mt-2">{children}</h1>,
+            h2: ({ children }) => <h2 className="text-lg font-extrabold text-[#111114] pt-3 pb-1 border-b border-[#111114]/20">{children}</h2>,
+            h3: ({ children }) => <h3 className="text-base font-bold text-[#111114] pt-2">{children}</h3>,
+            h4: ({ children }) => <h4 className="text-sm font-bold text-[#111114] pt-1">{children}</h4>,
+            p: ({ children }) => <p className="text-sm text-[#26272e] font-medium leading-relaxed">{children}</p>,
+            ul: ({ children }) => <ul className="list-disc pl-5 space-y-1 text-sm text-[#26272e] font-medium">{children}</ul>,
+            ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1 text-sm text-[#26272e] font-medium">{children}</ol>,
             blockquote: ({ children }) => (
-              <blockquote className="border-l-2 border-sky-400/50 pl-3.5 py-0.5 text-[#9aa7bc] italic">{children}</blockquote>
+              <blockquote className="border-l-4 border-[#111114] bg-[#F4F6EE] pl-3.5 py-2 pr-3 rounded-r-xl text-[#3a3e49] italic">{children}</blockquote>
             ),
             code: ({ className, children }) => {
               const isBlock = Boolean(className?.includes("language-"));
               if (isBlock) {
-                return <code className="block font-mono-code text-xs text-sky-200 whitespace-pre overflow-x-auto">{children}</code>;
+                return <code className="block font-mono-code text-xs text-[#EFFFAD] whitespace-pre overflow-x-auto">{children}</code>;
               }
               return (
-                <code className="font-mono-code text-[12px] px-1.5 py-0.5 rounded bg-[#171c26] border border-[#232a36] text-sky-200">
+                <code className="font-mono-code text-[12px] font-semibold px-1.5 py-0.5 rounded-md bg-[#F4F6EE] border border-[#111114]/25 text-[#111114]">
                   {children}
                 </code>
               );
             },
             pre: ({ children }) => (
-              <pre className="bg-[#090b0f] border border-[#232a36] rounded-lg p-3.5 overflow-x-auto my-2">{children}</pre>
+              <pre className="bg-[#111114] border-2 border-[#111114] rounded-2xl p-4 overflow-x-auto my-2">{children}</pre>
             ),
             a: ({ href, children }) => {
               const safe = resolveSafeUrl(href, source, sourceId, commitSha);
@@ -128,7 +130,7 @@ export function ReadmeViewer({
                   href={safe}
                   target={safe.startsWith("#") ? undefined : "_blank"}
                   rel={safe.startsWith("#") ? undefined : "noopener noreferrer nofollow"}
-                  className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                  className="font-bold text-[#111114] underline decoration-2 decoration-[#C8FA2E] underline-offset-2 hover:bg-[#EFFFAD]"
                 >
                   {children}
                 </a>
@@ -138,23 +140,23 @@ export function ReadmeViewer({
               const safe = resolveImageUrl(typeof src === "string" ? src : undefined, source, sourceId, commitSha);
               if (!safe) return null;
               // eslint-disable-next-line @next/next/no-img-element
-              return <img src={safe} alt={alt || ""} loading="lazy" className="max-w-full rounded-lg border border-[#232a36] my-2" />;
+              return <img src={safe} alt={alt || ""} loading="lazy" className="max-w-full rounded-xl border-2 border-[#111114] my-2" />;
             },
             table: ({ children }) => (
               <div className="overflow-x-auto my-2">
-                <table className="w-full text-left text-xs border border-[#232a36] border-collapse">{children}</table>
+                <table className="w-full text-left text-xs border-2 border-[#111114] border-collapse">{children}</table>
               </div>
             ),
-            th: ({ children }) => <th className="px-3 py-2 bg-[#151a24] border border-[#232a36] text-white font-semibold">{children}</th>,
-            td: ({ children }) => <td className="px-3 py-2 border border-[#232a36] text-[#c8d2e2]">{children}</td>,
-            hr: () => <hr className="border-[#232a36] my-3" />,
+            th: ({ children }) => <th className="px-3 py-2 bg-[#F4F6EE] border border-[#111114] text-[#111114] font-extrabold">{children}</th>,
+            td: ({ children }) => <td className="px-3 py-2 border border-[#111114]/40 text-[#26272e] font-medium">{children}</td>,
+            hr: () => <hr className="border-[#111114]/20 my-3" />,
           }}
         >
           {displayMarkdown}
         </ReactMarkdown>
       </div>
 
-      <div className="px-4 py-2.5 bg-[#0e121a] border-t border-[#232a36] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8b95a7]">
+      <div className="px-4 py-3 bg-[#FAFBF6] border-t-2 border-[#111114] flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#585d6b]">
         <span>
           Rendered safely with raw HTML disabled
           {current.truncated ? " · Preview truncated to 32 KB" : ""}
@@ -163,15 +165,15 @@ export function ReadmeViewer({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 font-medium cursor-pointer"
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-white border-2 border-[#111114] hover:bg-[#C8FA2E] text-[#111114] font-extrabold cursor-pointer transition"
           >
             {expanded ? (
               <>
-                Show less <ChevronUp className="h-3.5 w-3.5" />
+                Show less <ChevronUp className="h-3.5 w-3.5 stroke-[2.5]" />
               </>
             ) : (
               <>
-                Read full {current.filename} <ChevronDown className="h-3.5 w-3.5" />
+                Read full {current.filename} <ChevronDown className="h-3.5 w-3.5 stroke-[2.5]" />
               </>
             )}
           </button>

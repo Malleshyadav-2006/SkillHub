@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { RotateCcw } from "lucide-react";
-import { getStats, searchSkills } from "@/lib/server-api";
+import { ARTWORK } from "@/lib/artwork";
 import { categoryLabel } from "@/lib/categories";
+import { getStats, searchSkills } from "@/lib/server-api";
+import { SparkleDoodle } from "@/components/Doodles";
 import { SearchBox } from "@/components/SearchBox";
 import { SkillCard } from "@/components/SkillCard";
 
@@ -48,26 +50,36 @@ export default async function SearchPage({
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">Explore registry</h1>
-          <p className="text-sm text-[#7f8ca0] mt-1">
+      {/* Graphic Header Banner */}
+      <div className="comic-card lime-hero-surface p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative overflow-hidden">
+        <SparkleDoodle className="hidden md:block absolute top-3 right-36 w-8 h-8 pointer-events-none" fill="#FFFFFF" />
+        <div className="space-y-1.5 relative z-10">
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">
+            Explore <span className="marker-white">registry</span>
+          </h1>
+          <p className="text-sm font-medium text-[#1b1e24]">
             Filter indexed skills and MCP servers by safety grade, category, kind, and popularity.
           </p>
         </div>
-        <div className="text-xs font-mono-code tabular-nums text-[#8b98ae]">
-          Showing <span className="text-white font-semibold">{data.items.length}</span> of{" "}
-          <span className="text-white font-semibold">{data.total.toLocaleString()}</span> result(s)
+        <div className="flex items-center gap-3 relative z-10 shrink-0">
+          <div className="hidden sm:block h-14 w-20 rounded-xl border-2 border-[#111114] overflow-hidden shadow-[3px_3px_0_#111114] bg-[#D6C8FF]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={ARTWORK.browser.src} alt="" className="h-full w-full object-cover" />
+          </div>
+          <div className="px-4 py-2 rounded-2xl bg-white border-2 border-[#111114] shadow-[3px_3px_0_#111114] text-xs font-mono-code font-bold tabular-nums text-[#111114]">
+            Showing <span className="font-extrabold">{data.items.length}</span> of{" "}
+            <span className="font-extrabold">{data.total.toLocaleString()}</span>
+          </div>
         </div>
       </div>
 
       <SearchBox initialQuery={q} compact />
 
       {/* Primary Filter Bar */}
-      <div className="surface-card p-3.5 sm:p-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[#7f8ca0] mr-0.5">Kind</span>
-          <div className="inline-flex p-0.5 rounded-lg bg-[#090d14] border border-[#1d2534]">
+      <div className="comic-card-sm p-3.5 sm:p-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs bg-white">
+        <div className="flex items-center gap-2">
+          <span className="font-extrabold text-[#111114]">Kind</span>
+          <div className="inline-flex gap-1">
             {[
               { v: "", l: "All" },
               { v: "skill", l: "Skills" },
@@ -76,8 +88,10 @@ export default async function SearchPage({
               <Link
                 key={opt.l}
                 href={buildUrl({ kind: opt.v })}
-                className={`px-2.5 py-1 rounded-md font-medium transition ${
-                  kind === opt.v ? "bg-[#1a2436] text-white" : "text-[#8b98ae] hover:text-white"
+                className={`px-3 py-1 rounded-xl font-bold border-2 transition ${
+                  kind === opt.v
+                    ? "bg-[#111114] text-[#C8FA2E] border-[#111114]"
+                    : "bg-[#FAFBF6] text-[#111114] border-[#111114]/25 hover:border-[#111114]"
                 }`}
               >
                 {opt.l}
@@ -86,9 +100,9 @@ export default async function SearchPage({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-[#7f8ca0] mr-0.5">Safety</span>
-          <div className="inline-flex p-0.5 rounded-lg bg-[#090d14] border border-[#1d2534]">
+        <div className="flex items-center gap-2">
+          <span className="font-extrabold text-[#111114]">Safety</span>
+          <div className="inline-flex gap-1">
             {[
               { v: "", l: "Any" },
               { v: "green", l: "Green" },
@@ -97,12 +111,12 @@ export default async function SearchPage({
               <Link
                 key={opt.l}
                 href={buildUrl({ min_safety: opt.v })}
-                className={`px-2.5 py-1 rounded-md font-medium transition ${
+                className={`px-3 py-1 rounded-xl font-bold border-2 transition ${
                   min_safety === opt.v
                     ? opt.v === "green"
-                      ? "bg-emerald-500/20 text-emerald-200"
-                      : "bg-[#1a2436] text-white"
-                    : "text-[#8b98ae] hover:text-white"
+                      ? "bg-[#C8FA2E] text-[#111114] border-[#111114]"
+                      : "bg-[#111114] text-[#C8FA2E] border-[#111114]"
+                    : "bg-[#FAFBF6] text-[#111114] border-[#111114]/25 hover:border-[#111114]"
                 }`}
               >
                 {opt.l}
@@ -111,9 +125,9 @@ export default async function SearchPage({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-[#7f8ca0] mr-0.5">Sort</span>
-          <div className="inline-flex p-0.5 rounded-lg bg-[#090d14] border border-[#1d2534] flex-wrap">
+        <div className="flex items-center gap-2">
+          <span className="font-extrabold text-[#111114]">Sort</span>
+          <div className="inline-flex gap-1 flex-wrap">
             {[
               { v: "safety", l: "Safest" },
               { v: "stars", l: "Stars" },
@@ -123,8 +137,10 @@ export default async function SearchPage({
               <Link
                 key={opt.v}
                 href={buildUrl({ sort: opt.v })}
-                className={`px-2.5 py-1 rounded-md font-medium transition ${
-                  sort === opt.v ? "bg-[#1a2436] text-white" : "text-[#8b98ae] hover:text-white"
+                className={`px-3 py-1 rounded-xl font-bold border-2 transition ${
+                  sort === opt.v
+                    ? "bg-[#111114] text-[#C8FA2E] border-[#111114]"
+                    : "bg-[#FAFBF6] text-[#111114] border-[#111114]/25 hover:border-[#111114]"
                 }`}
               >
                 {opt.l}
@@ -136,22 +152,20 @@ export default async function SearchPage({
         {hasActiveFilters && (
           <Link
             href="/search"
-            className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#243043] text-[#9aa7bc] hover:text-white hover:border-sky-400/40 transition"
+            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FFD1DA] border-2 border-[#111114] text-[#111114] font-extrabold hover:brightness-95 transition"
           >
-            <RotateCcw className="h-3 w-3" /> Reset
+            <RotateCcw className="h-3.5 w-3.5 stroke-[2.5]" /> Reset
           </Link>
         )}
       </div>
 
       {/* Category Chips */}
       {categoryEntries.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
             href={buildUrl({ category: "" })}
-            className={`px-3 py-1.5 rounded-full border font-medium transition ${
-              !category
-                ? "bg-sky-400/15 border-sky-400/45 text-sky-200"
-                : "bg-[#0d1118] border-[#1f293b] text-[#8b98ae] hover:text-white hover:border-[#324056]"
+            className={`px-3.5 py-1.5 rounded-full border-2 border-[#111114] font-extrabold transition ${
+              !category ? "bg-[#C8FA2E] shadow-[2px_2px_0_#111114]" : "bg-white hover:bg-[#EFFFAD]"
             }`}
           >
             All categories
@@ -160,31 +174,26 @@ export default async function SearchPage({
             <Link
               key={slug}
               href={buildUrl({ category: slug })}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-medium transition ${
-                category === slug
-                  ? "bg-sky-400/15 border-sky-400/45 text-sky-200"
-                  : "bg-[#0d1118] border-[#1f293b] text-[#8b98ae] hover:text-white hover:border-[#324056]"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border-2 border-[#111114] font-bold transition ${
+                category === slug ? "bg-[#111114] text-[#C8FA2E] shadow-[2px_2px_0_#C8FA2E]" : "bg-white text-[#111114] hover:bg-[#F4F6EE]"
               }`}
             >
               <span>{categoryLabel(slug)}</span>
-              <span className="font-mono-code text-[10px] tabular-nums opacity-70">{count}</span>
+              <span className="font-mono-code text-[10px] tabular-nums opacity-75">{count}</span>
             </Link>
           ))}
         </div>
       )}
 
       {data.items.length === 0 ? (
-        <div className="surface-card p-12 text-center space-y-3">
-          <p className="text-sm text-[#c8d2e2] font-medium">No skills match the active filters.</p>
-          <Link
-            href="/search"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-400 text-[#04111b] text-xs font-semibold"
-          >
+        <div className="comic-card p-12 text-center space-y-4 bg-white">
+          <p className="text-base text-[#111114] font-extrabold">No skills match the active filters.</p>
+          <Link href="/search" className="inline-flex items-center gap-1.5 px-5 py-2.5 comic-btn-lime text-xs">
             Clear all filters
           </Link>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
           {data.items.map((skill) => (
             <SkillCard key={skill.id} skill={skill} />
           ))}
@@ -192,25 +201,18 @@ export default async function SearchPage({
       )}
 
       {totalPages > 1 && (
-        <div className="surface-card px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono-code tabular-nums text-[#8b98ae]">
+        <div className="comic-card-sm px-5 py-3.5 bg-white flex flex-wrap items-center justify-between gap-3 text-xs font-mono-code font-bold tabular-nums text-[#111114]">
           <span>
-            Page <strong className="text-white">{page}</strong> of <strong className="text-white">{totalPages}</strong> (
-            {data.total.toLocaleString()} total)
+            Page <strong>{page}</strong> of <strong>{totalPages}</strong> ({data.total.toLocaleString()} total)
           </span>
           <div className="flex items-center gap-2">
             {page > 1 && (
-              <Link
-                href={buildUrl({ page: String(page - 1) })}
-                className="px-3.5 py-1.5 rounded-lg bg-[#121926] border border-[#253145] hover:border-sky-400/50 text-white transition"
-              >
+              <Link href={buildUrl({ page: String(page - 1) })} className="comic-btn-white px-4 py-1.5">
                 ← Previous
               </Link>
             )}
             {page < totalPages && (
-              <Link
-                href={buildUrl({ page: String(page + 1) })}
-                className="px-3.5 py-1.5 rounded-lg bg-[#121926] border border-[#253145] hover:border-sky-400/50 text-white transition"
-              >
+              <Link href={buildUrl({ page: String(page + 1) })} className="comic-btn-lime px-4 py-1.5">
                 Next →
               </Link>
             )}
