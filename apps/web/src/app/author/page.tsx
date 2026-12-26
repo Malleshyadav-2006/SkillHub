@@ -49,8 +49,13 @@ export default function AuthorPage() {
             <VerifiedCheckBadge tone="lime" className="w-6 h-6" />
           </div>
           <p className="text-sm font-medium text-[#585d6b] max-w-xl mx-auto mt-1.5">
-            Claim your indexed repository, add reproducible evaluation tests, reply to static findings, and verify updates.
+            Optional page for repository maintainers to claim ownership, add evaluation tests, or reply to safety findings.
           </p>
+          <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-2xl bg-[#EFFFAD] border-2 border-[#111114] text-xs font-bold text-[#111114]">
+            <span>No login required to browse or install.</span>
+            <span className="hidden sm:inline">·</span>
+            <span>Never asks for passwords, API keys, or GitHub tokens.</span>
+          </div>
         </div>
       </div>
 

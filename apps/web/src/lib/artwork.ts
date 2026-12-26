@@ -90,12 +90,33 @@ function hashString(input: string): number {
   return h;
 }
 
+/** Rotate fallback artwork deterministically per repo so adjacent cards vary even without GitHub OG previews. */
 export function getSkillArtwork(name: string, categories?: string[]): ArtworkMeta {
+  const poolIdx = hashString(name || "skill") % ROTATION_POOL.length;
   const firstSpecific = categories?.find((c) => c && c !== "general" && CATEGORY_ART_MAP[c]);
-  if (firstSpecific) return CATEGORY_ART_MAP[firstSpecific];
-  return ROTATION_POOL[hashString(name || "skill") % ROTATION_POOL.length];
+  if (firstSpecific && hashString(name || "skill") % 3 === 0) {
+    return CATEGORY_ART_MAP[firstSpecific];
+  }
+  return ROTATION_POOL[poolIdx];
 }
 
 export function getCategoryArtwork(slug: string): ArtworkMeta {
   return CATEGORY_ART_MAP[slug] || ARTWORK.rainbow;
+}
+
+const VALID_GH_SLUG = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+
+/** Official GitHub OpenGraph preview card & owner avatar URLs for real indexed repositories. */
+export function getGitHubVisuals(source: string, sourceId: string): { ogUrl: string; avatarUrl: string; owner: string } | null {
+  if (source !== "github") return null;
+  const m = VALID_GH_SLUG.exec(sourceId.trim());
+  if (!m) return null;
+  const owner = m[1];
+  const repo = m[2];
+  if (owner.toLowerCase() === "skillhub-demo") return null;
+  return {
+    ogUrl: `https://opengraph.githubassets.com/1/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    avatarUrl: `https://github.com/${encodeURIComponent(owner)}.png?size=96`,
+    owner,
+  };
 }

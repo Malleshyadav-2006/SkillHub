@@ -359,18 +359,43 @@ def _extract_plain_summary(root_dir: str, fallback: str | None = None) -> str | 
         raw = re.sub(r"^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)", "", raw)
         raw = re.sub(r"```[\s\S]*?```", "", raw)
         raw = re.sub(r"<!--[\s\S]*?-->", "", raw)
-        raw = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", raw)
-        raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
+        raw = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", raw)
+        raw = re.sub(r"\[([^\]]*)\]\s*\([^)]*\)", r"\1", raw)
+        raw = re.sub(r"\(\s*https?://[^)\s]+\s*\)", "", raw)
+        raw = re.sub(r"\*\*([^*]+)\*\*", r"\1", raw)
+        raw = re.sub(r"__([^_]+)__", r"\1", raw)
+        raw = re.sub(r"`([^`]+)`", r"\1", raw)
         raw = re.sub(r"<[^>]+>", "", raw)
         for block in re.split(r"\r?\n\s*\r?\n", raw):
             line = " ".join(
                 ln.strip() for ln in block.splitlines()
                 if ln.strip() and not ln.strip().startswith(("#", "|", ">", "-", "*", "`", "[!"))
             )
+            line = re.sub(r"\[\s*\]", "", line)
             line = re.sub(r"\s+", " ", line).strip()
-            if len(line) >= 30:
+            if len(line) >= 30 and re.search(r"[A-Za-z]{4,}", line):
                 return line[:260].rstrip() + ("..." if len(line) > 260 else "")
     return fallback[:260] if fallback else None
+
+
+def _fetch_repo_metadata(gh: GitHubClient, full_name: str) -> dict[str, Any] | None:
+    """Fetch authoritative GitHub repo metadata (stars, description, license, canonical casing)."""
+    try:
+        resp = gh.get_json(f"/repos/{full_name}")
+        data = resp.data
+        if not isinstance(data, dict) or not data.get("full_name"):
+            return None
+        spdx = (data.get("license") or {}).get("spdx_id")
+        return {
+            "source_id": data["full_name"],
+            "stars": int(data.get("stargazers_count") or 0),
+            "description": (data.get("description") or "").strip()[:1900] or None,
+            "license": None if spdx in (None, "NOASSERTION") else spdx,
+            "homepage": data.get("html_url") or f"https://github.com/{data['full_name']}",
+            "default_branch": data.get("default_branch"),
+        }
+    except Exception:
+        return None
 
 
 def _scan_one_candidate(
@@ -391,7 +416,22 @@ def _scan_one_candidate(
 
     gh = GitHubClient(token=token, contact_email=contact_email, max_retries=2)
     try:
-        sha, tag = gh.resolve_head_sha(full_name, branch=candidate.get("default_branch"))
+        # Enrich missing stars/description/license/canonical casing from official GitHub REST API
+        repo_meta: dict[str, Any] | None = None
+        stars = int(candidate.get("stars") or (existing.get("stars") if existing else 0) or 0)
+        desc_cand = candidate.get("description")
+        lic_cand = candidate.get("license")
+        default_branch = candidate.get("default_branch")
+        if stars == 0 or not desc_cand or not lic_cand:
+            repo_meta = _fetch_repo_metadata(gh, full_name)
+            if repo_meta:
+                full_name = repo_meta["source_id"]
+                stars = repo_meta["stars"] if repo_meta["stars"] > 0 else stars
+                desc_cand = desc_cand or repo_meta["description"]
+                lic_cand = lic_cand or repo_meta["license"]
+                default_branch = default_branch or repo_meta["default_branch"]
+
+        sha, tag = gh.resolve_head_sha(full_name, branch=default_branch)
         version_current = bool(
             existing
             and existing.get("commit_sha") == sha
@@ -427,7 +467,7 @@ def _scan_one_candidate(
                 key=lambda f: (_SEVERITY_RANK.get(f.severity, 9), f.rule_id, f.file_path, f.line),
             )[:max_findings]
 
-            desc = meta.description or candidate.get("description")
+            desc = desc_cand or meta.description
             summary = _extract_plain_summary(tmp, fallback=desc)
             categories = classify_categories(
                 name=meta.name,
@@ -442,9 +482,9 @@ def _scan_one_candidate(
                 "kind": resolved_kind,
                 "name": meta.name,
                 "description": (desc or "")[:1900] or None,
-                "license": meta.license or candidate.get("license"),
-                "homepage": candidate.get("homepage") or f"https://github.com/{full_name}",
-                "stars": int(candidate.get("stars") or 0),
+                "license": lic_cand or meta.license,
+                "homepage": (repo_meta or {}).get("homepage") or candidate.get("homepage") or f"https://github.com/{full_name}",
+                "stars": stars,
                 "categories": categories,
                 "commit_sha": sha,
                 "tag": tag,
@@ -502,6 +542,77 @@ def _notify_regression(source_id: str, commit_sha: str, grade: str, webhook_url:
         pass
 
 
+def run_metadata_backfill(
+    *,
+    api_url: str,
+    worker_token: str,
+    token: str,
+    contact_email: str,
+    max_repos: int,
+    workers: int,
+) -> int:
+    """Backfill authoritative GitHub stars, description, and license for existing D1 repos missing metadata."""
+    known = fetch_known_versions(api_url, worker_token)
+    targets: list[str] = []
+    for key, info in known.items():
+        if not key.startswith("github:"):
+            continue
+        source_id = str(info.get("source_id") or key.split(":", 1)[1])
+        if source_id.lower().startswith("skillhub-demo/"):
+            continue
+        needs_meta = (
+            int(info.get("stars") or 0) == 0
+            or not info.get("has_description")
+            or not info.get("has_license")
+        )
+        if needs_meta:
+            targets.append(source_id)
+
+    batch = targets[:max_repos]
+    print(f"Metadata backfill: {len(targets)} repo(s) missing stars/description/license | fetching {len(batch)}")
+    if not batch:
+        return 0
+
+    def fetch_one(slug: str) -> dict[str, Any] | None:
+        gh = GitHubClient(token=token, contact_email=contact_email, max_retries=1)
+        try:
+            meta = _fetch_repo_metadata(gh, slug)
+            if not meta:
+                return None
+            return {
+                "source": "github",
+                "source_id": slug,
+                "stars": meta["stars"],
+                "description": meta["description"],
+                "license": meta["license"],
+                "homepage": meta["homepage"],
+            }
+        finally:
+            gh.close()
+
+    updates: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for res in pool.map(fetch_one, batch):
+            if res is not None:
+                updates.append(res)
+
+    print(f"Fetched metadata for {len(updates)}/{len(batch)} repo(s); syncing to D1...")
+    url = f"{api_url.rstrip('/')}/v1/worker/update-metadata"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    updated_total = 0
+    with httpx.Client(timeout=30.0) as client:
+        for i in range(0, len(updates), 50):
+            chunk = updates[i : i + 50]
+            resp = client.post(url, headers=headers, json={"items": chunk})
+            if resp.status_code == 200:
+                updated_total += int(resp.json().get("updated", 0))
+            else:
+                print(f"WARN update-metadata HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
+
+    print(f"Metadata backfill complete: updated {updated_total} row(s).")
+    return 0
+
+
 def run_drift_and_outdated_check(
     *,
     api_url: str,
@@ -525,8 +636,8 @@ def run_drift_and_outdated_check(
     for key, info in known.items():
         if not key.startswith("github:"):
             continue
-        source_id = key.split(":", 1)[1]
-        if source_id.startswith("skillhub-demo/"):
+        source_id = str(info.get("source_id") or key.split(":", 1)[1])
+        if source_id.lower().startswith("skillhub-demo/"):
             continue
         is_outdated = (
             info.get("scanner_version") != target_scanner
@@ -539,7 +650,7 @@ def run_drift_and_outdated_check(
                 "source_id": source_id,
                 "kind": "mcp_server" if "mcp" in source_id.lower() else "skill",
                 "name": source_id.split("/")[-1],
-                "stars": 0,
+                "stars": int(info.get("stars") or 0),
                 "is_outdated": is_outdated,
             }
         )
@@ -690,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Multi-source SkillHub crawler & scanner -> Cloudflare D1")
     parser.add_argument("--api-url", default=os.getenv("SKILLHUB_API_URL", ""))
     parser.add_argument("--seed-golden", action="store_true", help="Scan golden/ and ingest into Worker D1")
+    parser.add_argument("--backfill-meta", action="store_true", help="Backfill stars, description, and license from GitHub API")
     parser.add_argument("--check-drift", action="store_true", help="Re-scan stored GitHub repos with new commits or outdated ruleset versions")
     parser.add_argument("--all-sources", action="store_true", help="Crawl ALL categories across GitHub, awesome lists, MCP Registry, and npm")
     parser.add_argument("--crawl-github", action="store_true", help="Crawl a single GitHub query")
@@ -706,12 +818,21 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("WORKER_API_TOKEN", "").strip()
     if not args.api_url or not token:
         parser.error("Provide --api-url (or SKILLHUB_API_URL) and set WORKER_API_TOKEN in environment.")
-    if not args.seed_golden and not args.check_drift and not args.all_sources and not args.crawl_github:
-        parser.error("Specify --seed-golden, --check-drift, --all-sources, and/or --crawl-github.")
+    if not args.seed_golden and not args.backfill_meta and not args.check_drift and not args.all_sources and not args.crawl_github:
+        parser.error("Specify --seed-golden, --backfill-meta, --check-drift, --all-sources, and/or --crawl-github.")
 
     rc = 0
     if args.seed_golden:
         rc = push_payloads(args.api_url, token, build_golden_payloads())
+    if args.backfill_meta:
+        rc = run_metadata_backfill(
+            api_url=args.api_url,
+            worker_token=token,
+            token=os.getenv("GITHUB_TOKEN", "").strip(),
+            contact_email=os.getenv("CRAWLER_CONTACT_EMAIL", "maintainer@skillhub.example").strip(),
+            max_repos=args.max_repos,
+            workers=args.workers,
+        )
     if args.check_drift:
         rc = run_drift_and_outdated_check(
             api_url=args.api_url,

@@ -16,6 +16,7 @@ import { classifyCategories } from "./categorizer";
 import { handleMcpRequest, MCP_INFO } from "./mcp";
 import {
   claimJob,
+  dedupeSkills,
   enqueueJob,
   getSkillDetail,
   getStats,
@@ -518,25 +519,34 @@ app.post("/v1/claim", async (c) => {
   const skill = await resolveSkillRow(c.env.DB, parsed.data.skill_id);
   if (!skill) return c.json({ error: { code: "http_404", message: "Skill not found in registry" } }, 404);
 
-  const id = crypto.randomUUID();
-  const token = `skillhub-verify=${generateOpaqueToken()}`;
-  const now = new Date().toISOString();
-  await c.env.DB
+  const existingClaim = await c.env.DB
     .prepare(
-      `insert into claims (id, skill_id, github_username, contact_email, verification_method, verification_token, status, notes, created_at)
-       values (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
+      "select id, verification_token, status, created_at from claims where skill_id = ?1 and lower(github_username) = lower(?2) and status = 'pending' limit 1",
     )
-    .bind(
-      id,
-      skill.id,
-      parsed.data.github_username,
-      parsed.data.contact_email ?? null,
-      parsed.data.verification_method,
-      token,
-      parsed.data.notes ?? null,
-      now,
-    )
-    .run();
+    .bind(skill.id, parsed.data.github_username)
+    .first<{ id: string; verification_token: string; status: string; created_at: string }>();
+
+  const id = existingClaim?.id ?? crypto.randomUUID();
+  const token = existingClaim?.verification_token ?? `skillhub-verify=${generateOpaqueToken()}`;
+  const now = existingClaim?.created_at ?? new Date().toISOString();
+  if (!existingClaim) {
+    await c.env.DB
+      .prepare(
+        `insert into claims (id, skill_id, github_username, contact_email, verification_method, verification_token, status, notes, created_at)
+         values (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
+      )
+      .bind(
+        id,
+        skill.id,
+        parsed.data.github_username,
+        parsed.data.contact_email ?? null,
+        parsed.data.verification_method,
+        token,
+        parsed.data.notes ?? null,
+        now,
+      )
+      .run();
+  }
 
   const instructions =
     parsed.data.verification_method === "repo_file"
@@ -545,19 +555,19 @@ app.post("/v1/claim", async (c) => {
 
   return c.json(
     {
+      deduplicated: Boolean(existingClaim),
       claim: {
         id,
         skill_id: skill.id,
         github_username: parsed.data.github_username,
-        contact_email: parsed.data.contact_email ?? null,
         verification_method: parsed.data.verification_method,
         verification_token: token,
-        status: "pending",
+        status: existingClaim?.status ?? "pending",
         created_at: now,
       },
       instructions,
     },
-    201,
+    existingClaim ? 200 : 201,
   );
 });
 
@@ -628,21 +638,39 @@ app.get("/v1/worker/known-versions", async (c) => {
 
   const { results } = await c.env.DB
     .prepare(
-      `select s.source, s.source_id, v.commit_sha, v.scanner_version, v.ruleset_version
+      `select s.source, s.source_id, s.stars, s.description, s.license, v.commit_sha, v.scanner_version, v.ruleset_version
        from skills s
        left join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha`,
     )
     .all<{
       source: string;
       source_id: string;
+      stars: number;
+      description: string | null;
+      license: string | null;
       commit_sha: string | null;
       scanner_version: string | null;
       ruleset_version: string | null;
     }>();
 
-  const known: Record<string, { commit_sha: string | null; scanner_version: string | null; ruleset_version: string | null }> = {};
+  const known: Record<
+    string,
+    {
+      source_id: string;
+      stars: number;
+      has_description: boolean;
+      has_license: boolean;
+      commit_sha: string | null;
+      scanner_version: string | null;
+      ruleset_version: string | null;
+    }
+  > = {};
   for (const r of results ?? []) {
     known[`${r.source}:${r.source_id.toLowerCase()}`] = {
+      source_id: r.source_id,
+      stars: Number(r.stars ?? 0),
+      has_description: Boolean(r.description && r.description.trim().length > 0),
+      has_license: Boolean(r.license && r.license.trim().length > 0),
       commit_sha: r.commit_sha,
       scanner_version: r.scanner_version,
       ruleset_version: r.ruleset_version,
@@ -665,6 +693,64 @@ app.post("/v1/worker/claim", async (c) => {
   await reapExpiredLeases(c.env.DB);
   const job = await claimJob(c.env.DB, parsed.data.worker_id, parsed.data.job_types, parsed.data.lease_seconds);
   return c.json({ job });
+});
+
+const updateMetaSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        source: z.string().default("github"),
+        source_id: z.string().min(1).max(200),
+        stars: z.number().int().min(0),
+        description: z.string().max(2000).optional().nullable(),
+        license: z.string().max(80).optional().nullable(),
+        homepage: z.string().max(300).optional().nullable(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+app.post("/v1/worker/update-metadata", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const parsed = updateMetaSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid metadata payload", details: parsed.error.issues } }, 422);
+  }
+  const now = new Date().toISOString();
+  const stmts = parsed.data.items.map((item) =>
+    c.env.DB
+      .prepare(
+        `update skills set
+           stars = case when ?3 > 0 then ?3 else stars end,
+           description = coalesce(nullif(?4, ''), description),
+           license = coalesce(nullif(?5, ''), license),
+           homepage = coalesce(nullif(?6, ''), homepage),
+           updated_at = ?7
+         where source = ?1 and lower(source_id) = lower(?2)`,
+      )
+      .bind(
+        item.source,
+        item.source_id,
+        item.stars,
+        item.description ?? null,
+        item.license ?? null,
+        item.homepage ?? null,
+        now,
+      ),
+  );
+  const results = await c.env.DB.batch(stmts);
+  const updated = results.reduce((sum, r) => sum + Number(r.meta.changes ?? 0), 0);
+  return c.json({ ok: true, updated });
+});
+
+app.post("/v1/admin/dedupe-skills", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.ADMIN_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+  const result = await dedupeSkills(c.env.DB);
+  return c.json({ ok: true, ...result });
 });
 
 app.post("/v1/worker/ingest", async (c) => {

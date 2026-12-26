@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Blocks, ExternalLink, History, ShieldAlert, ShieldCheck, Sparkles, Star } from "lucide-react";
-import { getSkillArtwork } from "@/lib/artwork";
+import { ArrowLeft, ExternalLink, History, ShieldAlert, ShieldCheck, Star } from "lucide-react";
 import { categoryLabel } from "@/lib/categories";
-import { cleanSummary } from "@/lib/text";
 import { getSkillDetail, getSkillReadme } from "@/lib/server-api";
+import { cleanSummary, formatShortLicense } from "@/lib/text";
 import { AreaScoreBars } from "@/components/AreaScoreBars";
 import { SparkleDoodle, VerifiedCheckBadge } from "@/components/Doodles";
 import { FindingItem } from "@/components/FindingItem";
@@ -12,6 +11,7 @@ import { GradeBadge } from "@/components/GradeBadge";
 import { InstallCommand } from "@/components/InstallCommand";
 import { PermissionPills } from "@/components/PermissionPills";
 import { ReadmeViewer } from "@/components/ReadmeViewer";
+import { RepoArtwork } from "@/components/RepoArtwork";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,6 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
   const findings = skill.findings || [];
   const tests = skill.tests || [];
   const isMcp = skill.kind === "mcp_server";
-  const art = getSkillArtwork(skill.name, skill.categories);
   const gradeTone =
     ver?.safety_grade === "green"
       ? "lime"
@@ -62,25 +61,27 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       <section className="comic-card paper-dots-card p-5 sm:p-7 grid lg:grid-cols-12 gap-6 items-center relative overflow-hidden">
         <SparkleDoodle className="hidden lg:block absolute top-4 right-5 w-8 h-8 pointer-events-none" fill="#C8FA2E" />
 
-        {/* Left: Framed High-Graphics Artwork */}
+        {/* Left: Unique GitHub Repo Social Card + Real Owner Avatar */}
         <div className="lg:col-span-5">
-          <div className="art-frame aspect-[4/3] w-full shadow-[4px_4px_0_#111114]" style={{ backgroundColor: art.tint }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={art.src} alt={art.alt} className="h-full w-full object-cover" />
-            <div
-              className="absolute bottom-3 left-3 h-12 w-12 rounded-2xl border-[2.5px] border-[#111114] shadow-[3px_3px_0_#111114] flex items-center justify-center text-[#111114]"
-              style={{ background: art.avatarBg }}
+          <div className="shadow-[4px_4px_0_#111114] rounded-[15px]">
+            <RepoArtwork
+              name={skill.name}
+              source={skill.source}
+              sourceId={skill.source_id}
+              kind={skill.kind}
+              categories={skill.categories}
+              aspectClass="aspect-[4/3]"
+              avatarSize="lg"
             >
-              {isMcp ? <Blocks className="h-6 w-6 stroke-[2.3]" /> : <Sparkles className="h-6 w-6 stroke-[2.3]" />}
-            </div>
-            <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white border-2 border-[#111114] shadow-[2px_2px_0_#111114] text-[10.5px] font-mono-code font-extrabold uppercase text-[#111114]">
-              {isMcp ? "MCP Server" : "AI Skill"}
-            </span>
-            {ver?.tag && (
-              <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold text-[#111114]">
-                {ver.tag}
+              <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white border-2 border-[#111114] shadow-[2px_2px_0_#111114] text-[10.5px] font-mono-code font-extrabold uppercase text-[#111114]">
+                {isMcp ? "MCP Server" : "AI Skill"}
               </span>
-            )}
+              {ver?.tag && (
+                <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold text-[#111114]">
+                  {ver.tag}
+                </span>
+              )}
+            </RepoArtwork>
           </div>
         </div>
 
@@ -93,7 +94,7 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-code font-semibold text-[#585d6b]">
               <span>@{skill.source_id}</span>
-              <span>· License: {skill.license || "unspecified"}</span>
+              <span title={skill.license || undefined}>· License: {formatShortLicense(skill.license)}</span>
               <span>
                 · Scanner v{ver?.scanner_version || "?"} / rules v{ver?.ruleset_version || "?"}
               </span>

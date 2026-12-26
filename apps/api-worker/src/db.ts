@@ -733,9 +733,9 @@ export async function ingestScanPayload(
 ) {
   const now = nowIso();
   const existingSkill = await db
-    .prepare("select id from skills where source = ?1 and source_id = ?2")
+    .prepare("select id, stars, source_id from skills where source = ?1 and lower(source_id) = lower(?2) order by stars desc, updated_at desc limit 1")
     .bind(payload.source, payload.source_id)
-    .first<{ id: string }>();
+    .first<{ id: string; stars: number; source_id: string }>();
 
   const skillId = existingSkill?.id ?? crypto.randomUUID();
   const resolvedCategories =
@@ -754,7 +754,8 @@ export async function ingestScanPayload(
       .prepare(
         `update skills set kind = ?1, name = ?2, description = coalesce(?3, description),
          license = coalesce(?4, license), homepage = coalesce(?5, homepage),
-         stars = ?6, categories = ?7, latest_commit_sha = ?8, updated_at = ?9 where id = ?10`,
+         stars = case when ?6 > 0 then ?6 else stars end,
+         categories = ?7, latest_commit_sha = ?8, updated_at = ?9 where id = ?10`,
       )
       .bind(
         payload.kind,
@@ -1011,4 +1012,63 @@ export async function saveTasksAndScores(
     );
   }
   if (stmts.length > 0) await db.batch(stmts);
+}
+
+/** Merge case-insensitive duplicate GitHub skill rows (e.g. Appllama/... vs appllama/...). */
+export async function dedupeSkills(db: D1Database) {
+  const { results } = await db
+    .prepare("select id, source, source_id, stars, updated_at from skills order by stars desc, updated_at desc")
+    .all<{ id: string; source: string; source_id: string; stars: number; updated_at: string }>();
+
+  const keeperByKey = new Map<string, { id: string; source_id: string; stars: number }>();
+  const duplicates: Array<{ removeId: string; keepId: string; source_id: string }> = [];
+
+  for (const row of results ?? []) {
+    const key = `${row.source}:${row.source_id.toLowerCase()}`;
+    const existing = keeperByKey.get(key);
+    if (!existing) {
+      keeperByKey.set(key, { id: row.id, source_id: row.source_id, stars: Number(row.stars ?? 0) });
+    } else {
+      duplicates.push({ removeId: row.id, keepId: existing.id, source_id: row.source_id });
+    }
+  }
+
+  for (const dup of duplicates) {
+    await db.batch([
+      db.prepare("update claims set skill_id = ?1 where skill_id = ?2").bind(dup.keepId, dup.removeId),
+      db.prepare("update takedowns set skill_id = ?1 where skill_id = ?2").bind(dup.keepId, dup.removeId),
+      db
+        .prepare(
+          `delete from scores where version_id in (
+             select id from versions where skill_id = ?1
+           )`,
+        )
+        .bind(dup.removeId),
+      db
+        .prepare(
+          `delete from test_tasks where version_id in (
+             select id from versions where skill_id = ?1
+           )`,
+        )
+        .bind(dup.removeId),
+      db
+        .prepare(
+          `delete from finding_replies where finding_id in (
+             select f.id from findings f join versions v on v.id = f.version_id where v.skill_id = ?1
+           )`,
+        )
+        .bind(dup.removeId),
+      db
+        .prepare(
+          `delete from findings where version_id in (
+             select id from versions where skill_id = ?1
+           )`,
+        )
+        .bind(dup.removeId),
+      db.prepare("delete from versions where skill_id = ?1").bind(dup.removeId),
+      db.prepare("delete from skills where id = ?1").bind(dup.removeId),
+    ]);
+  }
+
+  return { removed: duplicates.length, merged: duplicates.map((d) => d.source_id) };
 }

@@ -1,17 +1,16 @@
 import Link from "next/link";
-import { AlertTriangle, Blocks, Sparkles, Star } from "lucide-react";
+import { AlertTriangle, Star } from "lucide-react";
 import type { SkillCardData } from "@/lib/types";
-import { getSkillArtwork } from "@/lib/artwork";
 import { categoryLabel } from "@/lib/categories";
 import { cleanSummary } from "@/lib/text";
 import { VerifiedCheckBadge } from "./Doodles";
 import { GradeBadge } from "./GradeBadge";
 import { PermissionPills } from "./PermissionPills";
+import { RepoArtwork } from "./RepoArtwork";
 
 export function SkillCard({ skill }: { skill: SkillCardData }) {
   const ver = skill.version;
   const isMcp = skill.kind === "mcp_server";
-  const art = getSkillArtwork(skill.name, skill.categories);
   const overall = ver?.performance.overall;
   const gradeTone =
     ver?.safety_grade === "green"
@@ -27,35 +26,22 @@ export function SkillCard({ skill }: { skill: SkillCardData }) {
       href={`/skills/${encodeURIComponent(skill.name)}`}
       className="group comic-card comic-card-hover p-3.5 flex flex-col gap-3 h-full bg-white"
     >
-      {/* Framed high-graphics pastel comic artwork (matches reference NFT cards) */}
-      <div className="art-frame aspect-[16/10] w-full" style={{ backgroundColor: art.tint }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={art.src}
-          alt={art.alt}
-          loading="lazy"
-          className="h-full w-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
-        />
-
-        {/* Top-right safety grade pill */}
+      {/* Unique GitHub repo social preview + real owner avatar (with pastel comic art fallback) */}
+      <RepoArtwork
+        name={skill.name}
+        source={skill.source}
+        sourceId={skill.source_id}
+        kind={skill.kind}
+        categories={skill.categories}
+        aspectClass="aspect-[16/10]"
+      >
         <div className="absolute top-2.5 right-2.5">
           <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} />
         </div>
-
-        {/* Bottom-left rounded owner avatar tile */}
-        <div
-          className="absolute bottom-2.5 left-2.5 h-9 w-9 rounded-xl border-2 border-[#111114] shadow-[2px_2px_0_#111114] flex items-center justify-center text-[#111114]"
-          style={{ background: art.avatarBg }}
-          aria-hidden="true"
-        >
-          {isMcp ? <Blocks className="h-4.5 w-4.5 stroke-[2.3]" /> : <Sparkles className="h-4.5 w-4.5 stroke-[2.3]" />}
-        </div>
-
-        {/* Kind tag */}
         <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-white border-2 border-[#111114] text-[10px] font-mono-code font-extrabold uppercase text-[#111114]">
           {isMcp ? "MCP" : "Skill"}
         </span>
-      </div>
+      </RepoArtwork>
 
       {/* Title & author row */}
       <div className="space-y-1 px-0.5">

@@ -10,7 +10,6 @@ const LINKS = [
   { href: "/stats", label: "Stats" },
   { href: "/methodology", label: "Methodology" },
   { href: "/author", label: "Authors" },
-  { href: "/admin", label: "Ops" },
 ];
 
 export function Navbar() {

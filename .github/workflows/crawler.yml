@@ -47,6 +47,17 @@ jobs:
           python-version: "3.11"
       - name: Install scanner & crawler
         run: pip install -e .
+      - name: Backfill real GitHub stars, descriptions, and licenses
+        env:
+          SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
+          WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.CRAWLER_GITHUB_TOKEN || github.token }}
+          CRAWLER_CONTACT_EMAIL: ${{ secrets.CRAWLER_CONTACT_EMAIL }}
+        run: |
+          python -m services.crawler.d1_sync \
+            --backfill-meta \
+            --max-repos 400 \
+            --workers 6
       - name: Auto re-scan repos with new commits or outdated ruleset versions
         env:
           SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
