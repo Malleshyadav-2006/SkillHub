@@ -6,7 +6,7 @@ import { cleanSummary } from "@/lib/text";
 import { VerifiedCheckBadge } from "./Doodles";
 import { GradeBadge } from "./GradeBadge";
 import { PermissionPills } from "./PermissionPills";
-import { RepoArtwork } from "./RepoArtwork";
+import { OwnerAvatar, RepoArtwork } from "./RepoArtwork";
 
 export function SkillCard({ skill }: { skill: SkillCardData }) {
   const ver = skill.version;
@@ -26,48 +26,53 @@ export function SkillCard({ skill }: { skill: SkillCardData }) {
       href={`/skills/${encodeURIComponent(skill.name)}`}
       className="group comic-card comic-card-hover p-3.5 flex flex-col gap-3 h-full bg-white"
     >
-      {/* Unique GitHub repo social preview + real owner avatar (with pastel comic art fallback) */}
+      {/* Full unclipped 1200x630 GitHub repo preview card (zero text covered!) */}
       <RepoArtwork
         name={skill.name}
         source={skill.source}
         sourceId={skill.source_id}
         kind={skill.kind}
         categories={skill.categories}
-        aspectClass="aspect-[16/10]"
-      >
-        <div className="absolute top-2.5 right-2.5">
-          <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} />
-        </div>
-        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-white border-2 border-[#111114] text-[10px] font-mono-code font-extrabold uppercase text-[#111114]">
-          {isMcp ? "MCP" : "Skill"}
-        </span>
-      </RepoArtwork>
+      />
 
-      {/* Title & author row */}
-      <div className="space-y-1 px-0.5">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <h3 className="font-extrabold text-[15px] text-[#111114] truncate">{skill.name}</h3>
-          <VerifiedCheckBadge tone={gradeTone} className="w-4.5 h-4.5 shrink-0" />
+      {/* Owner avatar + grade badge + kind chip in crisp clean row below artwork */}
+      <div className="flex items-start justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <OwnerAvatar
+            source={skill.source}
+            sourceId={skill.source_id}
+            name={skill.name}
+            kind={skill.kind}
+            categories={skill.categories}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
+              <h3 className="font-extrabold text-[15px] text-[#111114] truncate">{skill.name}</h3>
+              <VerifiedCheckBadge tone={gradeTone} className="w-4 h-4 shrink-0" />
+            </div>
+            <p className="text-[11px] font-mono-code text-[#585d6b] truncate">@{skill.source_id}</p>
+          </div>
         </div>
-        <p className="text-[11px] font-mono-code text-[#585d6b] truncate">@{skill.source_id}</p>
+        <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} />
       </div>
 
       <p className="text-[12.5px] leading-relaxed text-[#3a3e49] font-medium line-clamp-2 min-h-[2.45rem] px-0.5">
         {cleanSummary(ver?.summary, skill.description)}
       </p>
 
-      {skill.categories && skill.categories.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-0.5">
-          {skill.categories.slice(0, 2).map((slug) => (
-            <span
-              key={slug}
-              className="text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full bg-[#F4F6EE] border-[1.5px] border-[#111114] text-[#111114]"
-            >
-              {categoryLabel(slug)}
-            </span>
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+        <span className="text-[10px] font-mono-code font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#111114] text-[#C8FA2E]">
+          {isMcp ? "MCP" : "Skill"}
+        </span>
+        {(skill.categories || []).slice(0, 2).map((slug) => (
+          <span
+            key={slug}
+            className="text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full bg-[#F4F6EE] border-[1.5px] border-[#111114] text-[#111114]"
+          >
+            {categoryLabel(slug)}
+          </span>
+        ))}
+      </div>
 
       <div className="px-0.5">
         <PermissionPills labels={ver?.permission_labels || []} max={2} />

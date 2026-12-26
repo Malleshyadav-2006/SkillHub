@@ -11,7 +11,7 @@ import { GradeBadge } from "@/components/GradeBadge";
 import { InstallCommand } from "@/components/InstallCommand";
 import { PermissionPills } from "@/components/PermissionPills";
 import { ReadmeViewer } from "@/components/ReadmeViewer";
-import { RepoArtwork } from "@/components/RepoArtwork";
+import { OwnerAvatar, RepoArtwork } from "@/components/RepoArtwork";
 
 export const dynamic = "force-dynamic";
 
@@ -61,8 +61,8 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       <section className="comic-card paper-dots-card p-5 sm:p-7 grid lg:grid-cols-12 gap-6 items-center relative overflow-hidden">
         <SparkleDoodle className="hidden lg:block absolute top-4 right-5 w-8 h-8 pointer-events-none" fill="#C8FA2E" />
 
-        {/* Left: Unique GitHub Repo Social Card + Real Owner Avatar */}
-        <div className="lg:col-span-5">
+        {/* Left: Full unclipped 1200x630 GitHub Repo Social Card */}
+        <div className="lg:col-span-5 space-y-2.5">
           <div className="shadow-[4px_4px_0_#111114] rounded-[15px]">
             <RepoArtwork
               name={skill.name}
@@ -70,38 +70,48 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
               sourceId={skill.source_id}
               kind={skill.kind}
               categories={skill.categories}
-              aspectClass="aspect-[4/3]"
               avatarSize="lg"
-            >
-              <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white border-2 border-[#111114] shadow-[2px_2px_0_#111114] text-[10.5px] font-mono-code font-extrabold uppercase text-[#111114]">
-                {isMcp ? "MCP Server" : "AI Skill"}
+            />
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-3 py-1 rounded-full bg-[#111114] text-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold uppercase">
+              {isMcp ? "MCP Server" : "AI Skill"}
+            </span>
+            {ver?.tag && (
+              <span className="px-2.5 py-1 rounded-full bg-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold text-[#111114]">
+                {ver.tag}
               </span>
-              {ver?.tag && (
-                <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-[#C8FA2E] border-2 border-[#111114] text-[10.5px] font-mono-code font-extrabold text-[#111114]">
-                  {ver.tag}
-                </span>
-              )}
-            </RepoArtwork>
+            )}
           </div>
         </div>
 
         {/* Right: Title, Bio, 3 Boxed Stats, Score Ring & Lime CTA */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">{skill.name}</h1>
-              <VerifiedCheckBadge tone={gradeTone} className="w-6 h-6 shrink-0" />
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-code font-semibold text-[#585d6b]">
-              <span>@{skill.source_id}</span>
-              <span title={skill.license || undefined}>· License: {formatShortLicense(skill.license)}</span>
-              <span>
-                · Scanner v{ver?.scanner_version || "?"} / rules v{ver?.ruleset_version || "?"}
-              </span>
+          <div className="flex items-start gap-3">
+            <OwnerAvatar
+              source={skill.source}
+              sourceId={skill.source_id}
+              name={skill.name}
+              kind={skill.kind}
+              categories={skill.categories}
+              size="lg"
+            />
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">{skill.name}</h1>
+                <VerifiedCheckBadge tone={gradeTone} className="w-6 h-6 shrink-0" />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-code font-semibold text-[#585d6b]">
+                <span>@{skill.source_id}</span>
+                <span title={skill.license || undefined}>· License: {formatShortLicense(skill.license)}</span>
+                <span>
+                  · Scanner v{ver?.scanner_version || "?"} / rules v{ver?.ruleset_version || "?"}
+                </span>
+              </div>
             </div>
           </div>
 
-          <p className="text-sm sm:text-[15px] text-[#26272e] font-medium leading-relaxed">
+          <p className="text-sm sm:text-[15px] text-[#26272e] font-medium leading-relaxed line-clamp-5">
             {cleanSummary(ver?.summary, skill.description)}
           </p>
 
