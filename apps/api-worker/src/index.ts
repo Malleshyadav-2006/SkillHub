@@ -13,6 +13,7 @@ import {
   hashApiKey,
 } from "./auth";
 import { classifyCategories } from "./categorizer";
+import { type AiBinding, runLiveAbEval } from "./eval";
 import { handleMcpRequest, MCP_INFO } from "./mcp";
 import {
   claimJob,
@@ -31,6 +32,7 @@ import {
 
 type WorkerEnv = {
   DB: D1Database;
+  AI?: AiBinding;
   SCANNER_VERSION: string;
   RULESET_VERSION: string;
   ENVIRONMENT: string;
@@ -485,6 +487,154 @@ app.get("/v1/skills/*", async (c) => {
   if (!detail) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
   c.header("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
   return c.json(detail);
+});
+
+const liveEvalSchema = z.object({
+  skill_id: z.string().trim().min(1).max(200),
+  prompt: z.string().trim().min(10).max(800),
+  must_include: z.array(z.string().trim().max(80)).max(8).default([]),
+});
+
+const queueEvalSchema = z.object({
+  skill_id: z.string().min(1).max(200),
+});
+
+const feedbackSchema = z.object({
+  skill_id: z.string().min(1).max(200),
+  outcome: z.enum(["worked", "partial", "failed"]),
+  task_summary: z.string().max(240).optional().nullable(),
+  agent: z.string().max(80).optional().nullable(),
+});
+
+app.get("/v1/eval/live/:skillId", async (c) => {
+  const skill = await resolveSkillRow(c.env.DB, decodeURIComponent(c.req.param("skillId")));
+  if (!skill) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+  const [evalsRes, fbRes] = await c.env.DB.batch([
+    c.env.DB
+      .prepare("select * from live_evals where skill_id = ?1 order by created_at desc limit 10")
+      .bind(skill.id),
+    c.env.DB
+      .prepare("select outcome, count(*) as c from feedback where skill_id = ?1 group by outcome")
+      .bind(skill.id),
+  ]);
+  const counts = { worked: 0, partial: 0, failed: 0 };
+  for (const r of (fbRes.results ?? []) as Array<{ outcome: keyof typeof counts; c: number }>) {
+    if (r.outcome in counts) counts[r.outcome] = Number(r.c);
+  }
+  const totalFb = counts.worked + counts.partial + counts.failed;
+  return c.json({
+    skill_id: skill.id,
+    ai_enabled: Boolean(c.env.AI),
+    evals: evalsRes.results ?? [],
+    feedback: {
+      ...counts,
+      total: totalFb,
+      success_rate: totalFb > 0 ? Math.round(((counts.worked + counts.partial * 0.5) / totalFb) * 100) : null,
+    },
+  });
+});
+
+app.post("/v1/eval/live", async (c) => {
+  if (!c.env.AI) {
+    return c.json({ error: { code: "ai_unavailable", message: "Cloudflare Workers AI binding is not configured." } }, 503);
+  }
+  const parsed = liveEvalSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Provide skill_id and prompt (10-800 chars).", details: parsed.error.issues } }, 422);
+  }
+  const detail = await getSkillDetail(c.env.DB, parsed.data.skill_id);
+  if (!detail) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+
+  const sha = detail.version?.commit_sha ?? "";
+  let skillDoc = "";
+  if (detail.source === "github" && sha) {
+    const fetched =
+      (await fetchPinnedGitHubDoc(detail.source_id, sha, ["SKILL.md", "skill.md"])) ||
+      (await fetchPinnedGitHubDoc(detail.source_id, sha, ["README.md", "readme.md"]));
+    if (fetched) skillDoc = fetched.markdown;
+  }
+  if (!skillDoc) {
+    skillDoc = `${detail.name}\n\n${detail.version?.summary || detail.description || "No SKILL.md found."}`;
+  }
+
+  const res = await runLiveAbEval({
+    db: c.env.DB,
+    ai: c.env.AI,
+    skillId: detail.id,
+    versionId: detail.version?.id ?? null,
+    commitSha: sha || null,
+    skillName: detail.name,
+    skillMarkdown: skillDoc,
+    prompt: parsed.data.prompt,
+    mustInclude: parsed.data.must_include,
+  });
+  if (!res.ok) {
+    return c.json({ error: { code: `http_${res.status}`, message: res.message } }, res.status);
+  }
+  return c.json({ ok: true, eval: res.eval }, res.eval.cached ? 200 : 201);
+});
+
+app.post("/v1/eval/queue", async (c) => {
+  const parsed = queueEvalSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid skill_id" } }, 422);
+  }
+  const detail = await getSkillDetail(c.env.DB, parsed.data.skill_id);
+  if (!detail) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+  if (detail.version?.safety_grade === "red") {
+    return c.json({ error: { code: "blocked_red", message: "Red-grade repositories are blocked from automated sandbox runs." } }, 403);
+  }
+  const sha = detail.version?.commit_sha ?? "head";
+  const job = await enqueueJob(c.env.DB, {
+    type: "run_tests",
+    payload: {
+      skill_id: detail.id,
+      name: detail.name,
+      source: detail.source,
+      source_id: detail.source_id,
+      commit_sha: sha,
+      version_id: detail.version?.id ?? null,
+    },
+    dedupe_key: `run_tests:${detail.source}:${detail.source_id.toLowerCase()}:${sha}`,
+    priority: 50,
+  });
+  return c.json(
+    {
+      accepted: true,
+      deduplicated: job === null,
+      job_id: job?.id ?? null,
+      message: job
+        ? "Queued for isolated Docker sandbox benchmark on GitHub Actions (--network=none, zero secrets)."
+        : "This commit is already queued or benchmarked.",
+    },
+    202,
+  );
+});
+
+app.post("/v1/feedback", async (c) => {
+  const parsed = feedbackSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: { code: "validation_error", message: "Invalid feedback payload" } }, 422);
+  }
+  const skill = await resolveSkillRow(c.env.DB, parsed.data.skill_id);
+  if (!skill) return c.json({ error: { code: "http_404", message: "Skill not found" } }, 404);
+
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const countRow = await c.env.DB
+    .prepare("select count(*) as c from feedback where created_at >= ?1")
+    .bind(`${todayPrefix}T00:00:00.000Z`)
+    .first<{ c: number }>();
+  if (Number(countRow?.c ?? 0) >= 200) {
+    return c.json({ error: { code: "http_429", message: "Daily feedback limit reached" } }, 429);
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await c.env.DB
+    .prepare("insert into feedback (id, skill_id, outcome, task_summary, agent, created_at) values (?1, ?2, ?3, ?4, ?5, ?6)")
+    .bind(id, skill.id, parsed.data.outcome, parsed.data.task_summary ?? null, parsed.data.agent ?? null, now)
+    .run();
+  return c.json({ ok: true, id, outcome: parsed.data.outcome }, 201);
 });
 
 app.post("/v1/submit", async (c) => {

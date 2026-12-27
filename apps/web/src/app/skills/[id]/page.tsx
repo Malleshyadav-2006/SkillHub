@@ -9,6 +9,7 @@ import { SparkleDoodle, VerifiedCheckBadge } from "@/components/Doodles";
 import { FindingItem } from "@/components/FindingItem";
 import { GradeBadge } from "@/components/GradeBadge";
 import { InstallCommand } from "@/components/InstallCommand";
+import { LiveEvalPanel } from "@/components/LiveEvalPanel";
 import { PermissionPills } from "@/components/PermissionPills";
 import { ReadmeViewer } from "@/components/ReadmeViewer";
 import { OwnerAvatar, RepoArtwork } from "@/components/RepoArtwork";
@@ -235,6 +236,12 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       <section className="space-y-3">
         <h2 className="text-2xl font-extrabold tracking-tight text-[#111114]">Performance by task area</h2>
         <AreaScoreBars areas={ver?.performance.areas || {}} testedWith={ver?.performance.tested_with || null} />
+        <LiveEvalPanel
+          skillId={skill.id}
+          skillName={skill.name}
+          grade={ver?.safety_grade}
+          defaultPrompt={`Give me a concise, step-by-step plan and best practices for a real-world task using ${skill.name} (${(skill.categories || ["general"]).join(", ")}).`}
+        />
       </section>
 
       {/* Findings */}

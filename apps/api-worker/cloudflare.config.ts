@@ -14,6 +14,7 @@ export default defineConfig({
     },
     env: {
       DB: bindings.d1({ id: "46672a51-f721-4311-8c4d-db233f93e231" }),
+      AI: bindings.ai({ dev: { remote: true } }),
       SCANNER_VERSION: bindings.text("1.0.0"),
       RULESET_VERSION: bindings.text("1.1.0"),
       ENVIRONMENT: bindings.text("production"),

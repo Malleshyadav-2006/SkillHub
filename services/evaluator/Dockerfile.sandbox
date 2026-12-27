@@ -1,0 +1,9 @@
+FROM python:3.11-slim
+
+# Non-root minimal sandbox for untrusted SkillHub task verification (zero secrets, --network=none at runtime)
+RUN useradd --create-home --uid 65534 --shell /bin/false sandbox 2>/dev/null || true
+RUN pip install --no-cache-dir pyyaml jsonschema openpyxl
+
+WORKDIR /work
+USER 65534:65534
+CMD ["python", "-c", "print('sandbox ready')"]
