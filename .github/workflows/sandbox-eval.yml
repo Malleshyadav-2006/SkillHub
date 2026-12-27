@@ -1,14 +1,24 @@
-name: Isolated Docker Sandbox Evaluator
+name: Automatic A/B & Docker Sandbox Evaluator
 
 on:
   schedule:
-    - cron: "30 */12 * * *"   # process queued run_tests jobs twice daily
+    - cron: "15 */6 * * *"   # every 6h: 15 quota-safe Workers AI A/B evals + 20 Docker sandbox evals (~60-80 repos/day)
+  push:
+    branches: [main]
+    paths:
+      - "services/evaluator/**"
+      - ".github/workflows/sandbox-eval.yml"
   workflow_dispatch:
     inputs:
-      max_jobs:
-        description: "Maximum queued run_tests jobs to execute"
+      auto_eval_count:
+        description: "Automatic Workers AI A/B evals to run (capped safely inside 10k free Neurons/day)"
         required: false
-        default: "5"
+        default: "15"
+        type: string
+      max_jobs:
+        description: "Maximum Docker sandbox repos to benchmark this run"
+        required: false
+        default: "20"
         type: string
 
 concurrency:
@@ -19,9 +29,9 @@ permissions:
   contents: read
 
 jobs:
-  docker-sandbox-eval:
+  auto-eval-and-sandbox:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,10 +41,13 @@ jobs:
         run: pip install -e .
       - name: Build air-gapped non-root sandbox image
         run: docker build -f services/evaluator/Dockerfile.sandbox -t skillhub-eval-sandbox:latest services/evaluator
-      - name: Run queued sandbox benchmarks (--network=none, zero secrets in container)
+      - name: Run automatic Workers AI A/B + Docker sandbox benchmarks (zero manual clicks)
         env:
           SKILLHUB_API_URL: ${{ secrets.SKILLHUB_API_URL }}
           WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.CRAWLER_GITHUB_TOKEN || github.token }}
         run: |
-          python -m services.evaluator.sandbox_worker --max-jobs "${{ inputs.max_jobs || '5' }}"
+          python -m services.evaluator.sandbox_worker \
+            --auto-eval-count "${{ inputs.auto_eval_count || '15' }}" \
+            --auto-queue-count "${{ inputs.max_jobs || '20' }}" \
+            --max-jobs "${{ inputs.max_jobs || '20' }}"

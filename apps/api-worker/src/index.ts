@@ -13,7 +13,7 @@ import {
   hashApiKey,
 } from "./auth";
 import { classifyCategories } from "./categorizer";
-import { type AiBinding, runLiveAbEval } from "./eval";
+import { type AiBinding, AUTO_EVAL_DAILY_CAP, buildCategoryTask, EVAL_MODEL, runLiveAbEval } from "./eval";
 import { handleMcpRequest, MCP_INFO } from "./mcp";
 import {
   claimJob,
@@ -841,6 +841,163 @@ app.get("/v1/worker/known-versions", async (c) => {
     count: Object.keys(known).length,
     known,
   });
+});
+
+app.post("/v1/worker/auto-eval-next", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+  if (!c.env.AI) return c.json({ done: true, reason: "ai_binding_missing" }, 200);
+
+  // Pick top 1 active green (then yellow) GitHub skill with NO live_eval for its latest commit SHA
+  const candidate = await c.env.DB
+    .prepare(
+      `select s.id, s.name, s.source, s.source_id, s.description, s.categories, s.stars,
+              v.id as version_id, v.commit_sha, v.safety_grade, v.summary
+       from skills s
+       join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha
+       where s.status = 'active'
+         and s.source = 'github'
+         and v.safety_grade in ('green', 'yellow')
+         and not exists (
+           select 1 from live_evals le
+           where le.skill_id = s.id and le.commit_sha = v.commit_sha and le.model = ?1
+         )
+       order by case v.safety_grade when 'green' then 0 else 1 end, s.stars desc
+       limit 1`,
+    )
+    .bind(EVAL_MODEL)
+    .first<{
+      id: string;
+      name: string;
+      source: string;
+      source_id: string;
+      description: string | null;
+      categories: string | null;
+      stars: number;
+      version_id: string;
+      commit_sha: string;
+      safety_grade: string;
+      summary: string | null;
+    }>();
+
+  if (!candidate) return c.json({ ok: true, done: true, reason: "all_eligible_evaluated" });
+
+  let cats: string[] = [];
+  try {
+    cats = JSON.parse(candidate.categories || "[]") as string[];
+  } catch {
+    cats = [];
+  }
+  const task = buildCategoryTask(candidate.name, cats);
+  let skillDoc = "";
+  const fetched =
+    (await fetchPinnedGitHubDoc(candidate.source_id, candidate.commit_sha, ["SKILL.md", "skill.md"])) ||
+    (await fetchPinnedGitHubDoc(candidate.source_id, candidate.commit_sha, ["README.md", "readme.md"]));
+  skillDoc = fetched ? fetched.markdown : `${candidate.name}\n\n${candidate.summary || candidate.description || ""}`;
+
+  const res = await runLiveAbEval({
+    db: c.env.DB,
+    ai: c.env.AI,
+    skillId: candidate.id,
+    versionId: candidate.version_id,
+    commitSha: candidate.commit_sha,
+    skillName: candidate.name,
+    skillMarkdown: skillDoc,
+    prompt: task.prompt,
+    mustInclude: task.mustInclude,
+    dailyCap: AUTO_EVAL_DAILY_CAP,
+  });
+  if (!res.ok) {
+    return c.json({ ok: false, quota_paused: res.status === 429, message: res.message }, res.status);
+  }
+
+  // Record auto-eval score so AreaScoreBars & analyze_task populate automatically (marked low-confidence Auto-tested)
+  const ev = res.eval;
+  await saveTasksAndScores(
+    c.env.DB,
+    candidate.version_id,
+    [
+      {
+        task_key: `auto-ai-${task.area}`,
+        area: task.area,
+        origin: "generated",
+        prompt: task.prompt,
+        fixtures: [],
+        checks: task.mustInclude.map((t) => ({ type: "contains_text", text: t })),
+      },
+    ],
+    [
+      {
+        area: task.area,
+        pass_rate: ev.with_skill_score / 100,
+        baseline_rate: ev.baseline_score / 100,
+        lift: ev.lift_pts / 100,
+        n_tasks: 1,
+        n_runs: 1,
+        consistency: 1,
+        confidence: "low",
+        label: "Auto-tested",
+        agent: "skillhub-auto-ai",
+        model: EVAL_MODEL,
+      },
+    ],
+  );
+
+  return c.json({
+    ok: true,
+    done: false,
+    skill: candidate.name,
+    source_id: candidate.source_id,
+    area: task.area,
+    winner: ev.winner,
+    lift_pts: ev.lift_pts,
+    cached: Boolean(ev.cached),
+  });
+});
+
+app.post("/v1/worker/auto-queue-sandbox", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const raw = (await c.req.json().catch(() => ({}))) as { limit?: number };
+  const limit = Math.min(30, Math.max(1, Number(raw.limit ?? 20) || 20));
+
+  const { results } = await c.env.DB
+    .prepare(
+      `select s.id, s.name, s.source, s.source_id, v.id as version_id, v.commit_sha
+       from skills s
+       join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha
+       where s.status = 'active'
+         and s.source = 'github'
+         and s.source_id not like 'skillhub-demo/%'
+         and v.safety_grade in ('green', 'yellow')
+         and not exists (
+           select 1 from scores sc where sc.version_id = v.id and sc.model = 'docker-sandbox-v1'
+         )
+       order by case v.safety_grade when 'green' then 0 else 1 end, s.stars desc
+       limit ?1`,
+    )
+    .bind(limit)
+    .all<{ id: string; name: string; source: string; source_id: string; version_id: string; commit_sha: string }>();
+
+  let queued = 0;
+  for (const r of results ?? []) {
+    const job = await enqueueJob(c.env.DB, {
+      type: "run_tests",
+      payload: {
+        skill_id: r.id,
+        name: r.name,
+        source: r.source,
+        source_id: r.source_id,
+        commit_sha: r.commit_sha,
+        version_id: r.version_id,
+      },
+      dedupe_key: `run_tests:${r.source}:${r.source_id.toLowerCase()}:${r.commit_sha}`,
+      priority: 60,
+    });
+    if (job) queued += 1;
+  }
+  return c.json({ ok: true, candidates: (results ?? []).length, queued });
 });
 
 app.post("/v1/worker/claim", async (c) => {

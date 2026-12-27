@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -215,16 +216,60 @@ def process_queued_jobs(api_url: str, worker_token: str, github_token: str, max_
     return 0
 
 
+def run_auto_ai_batch(api_url: str, worker_token: str, count: int) -> int:
+    """Trigger quota-safe Workers AI A/B evals 1-by-1 until count reached, caught up, or daily cap hit."""
+    url = f"{api_url.rstrip('/')}/v1/worker/auto-eval-next"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    ran = 0
+    with httpx.Client(timeout=45.0) as client:
+        for _ in range(count):
+            resp = client.post(url, headers=headers)
+            if resp.status_code == 429:
+                print("AUTO-AI: daily quota reserve reached; stopping cleanly until 00:00 UTC.")
+                break
+            if resp.status_code != 200:
+                print(f"AUTO-AI WARN HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
+                break
+            data = resp.json()
+            if data.get("done"):
+                print(f"AUTO-AI: caught up ({data.get('reason')}).")
+                break
+            ran += 1
+            print(f"AUTO-AI {ran}/{count}: {data.get('source_id')} [{data.get('area')}] winner={data.get('winner')} lift={data.get('lift_pts')}")
+            time.sleep(1.5)
+    print(f"Auto-AI batch finished: ran={ran}")
+    return ran
+
+
+def queue_auto_sandbox_batch(api_url: str, worker_token: str, limit: int) -> int:
+    url = f"{api_url.rstrip('/')}/v1/worker/auto-queue-sandbox"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=30.0) as client:
+        resp = client.post(url, headers=headers, json={"limit": limit})
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"AUTO-QUEUE SANDBOX: candidates={data.get('candidates')} queued={data.get('queued')}")
+            return int(data.get("queued", 0))
+        print(f"AUTO-QUEUE WARN HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SkillHub isolated Docker sandbox evaluator")
     parser.add_argument("--api-url", default=os.getenv("SKILLHUB_API_URL", ""))
-    parser.add_argument("--max-jobs", type=int, default=5)
+    parser.add_argument("--auto-eval-count", type=int, default=0, help="Run up to N automatic Workers AI A/B evals")
+    parser.add_argument("--auto-queue-count", type=int, default=0, help="Auto-enqueue up to N green/yellow repos for Docker sandbox")
+    parser.add_argument("--max-jobs", type=int, default=20)
     parser.add_argument("--no-docker", action="store_true", help="Skip Docker isolation (for local dry tests only)")
     args = parser.parse_args(argv)
 
     token = os.getenv("WORKER_API_TOKEN", "").strip()
     if not args.api_url or not token:
         parser.error("Set SKILLHUB_API_URL and WORKER_API_TOKEN.")
+    if args.auto_eval_count > 0:
+        run_auto_ai_batch(args.api_url, token, args.auto_eval_count)
+    if args.auto_queue_count > 0:
+        queue_auto_sandbox_batch(args.api_url, token, args.auto_queue_count)
     return process_queued_jobs(args.api_url, token, os.getenv("GITHUB_TOKEN", "").strip(), args.max_jobs, use_docker=not args.no_docker)
 
 

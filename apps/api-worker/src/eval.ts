@@ -4,9 +4,49 @@
  */
 
 export const EVAL_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
-const DAILY_UNCACHED_CAP = 80;
+export const DAILY_UNCACHED_CAP = 120; // ~5,760 Neurons/day worst-case (<60% of 10k free Neurons/day)
+export const AUTO_EVAL_DAILY_CAP = 80; // reserves 40 slots/day for interactive web visitors
 const MAX_SKILL_CHARS = 6000;
 const MAX_ANSWER_TOKENS = 420;
+
+const CATEGORY_TASKS: Record<string, { area: string; prompt: string; mustInclude: string[] }> = {
+  "video-editing": { area: "video-editing", prompt: "Give a safe, step-by-step workflow to trim a video, normalize audio, and burn subtitles using standard tooling.", mustInclude: ["video", "subtitle", "audio"] },
+  "audio-music": { area: "audio-music", prompt: "Outline a clean pipeline to transcribe speech audio and post-process volume levels without clipping.", mustInclude: ["audio", "transcribe", "output"] },
+  "graphics-3d": { area: "graphics-3d", prompt: "Provide a concise checklist to generate, inspect, and export an optimized visual/3D asset for production use.", mustInclude: ["export", "format", "optimize"] },
+  "game-dev": { area: "game-dev", prompt: "Design a minimal game architecture checklist covering input handling, fixed timestep physics, and state transitions.", mustInclude: ["input", "state", "physics"] },
+  "science-bio": { area: "science-bio", prompt: "Explain how to retrieve, validate, and summarize scientific evidence with exact citations and reproducible sources.", mustInclude: ["citation", "source", "validate"] },
+  "code-review": { area: "code-review", prompt: "Create a prioritized pull-request code review checklist covering correctness, edge cases, maintainability, and security.", mustInclude: ["review", "security", "test"] },
+  "perf-optimization": { area: "perf-optimization", prompt: "Give a structured plan to profile a slow application, locate the bottleneck, optimize it, and verify improvement.", mustInclude: ["profile", "bottleneck", "benchmark"] },
+  "security-audit": { area: "security-audit", prompt: "Outline a defensive security audit checklist covering injection, auth checks, secrets exposure, and safe input handling.", mustInclude: ["auth", "secret", "input"] },
+  "data-sql": { area: "data-sql", prompt: "Explain how to inspect tabular data and run safe parameterized SQL aggregations with schema validation.", mustInclude: ["sql", "schema", "validate"] },
+  "pdf-docs": { area: "pdf-docs", prompt: "Describe a reliable workflow to extract structured tables and text from documents while verifying output accuracy.", mustInclude: ["table", "output", "verify"] },
+  "browser-scraping": { area: "browser-scraping", prompt: "Provide a resilient, respectful browser automation workflow handling waits, selectors, errors, and rate limits.", mustInclude: ["wait", "selector", "error"] },
+  "devops-cloud": { area: "devops-cloud", prompt: "Outline a safe deployment checklist covering secrets management, health checks, observability logs, and rollback.", mustInclude: ["secret", "health", "rollback"] },
+  "git-github": { area: "git-github", prompt: "Provide a clean Git workflow for branching, atomic commits, conflict resolution, and safe pull requests.", mustInclude: ["commit", "branch", "pull"] },
+  "frontend-ui": { area: "frontend-ui", prompt: "Provide a concise checklist for building an accessible, responsive UI component with clean state handling.", mustInclude: ["accessible", "responsive", "state"] },
+  "backend-api": { area: "backend-api", prompt: "Outline best practices for designing a validated REST API endpoint with proper status codes, auth, and logging.", mustInclude: ["validate", "status", "auth"] },
+  "mobile-apps": { area: "mobile-apps", prompt: "List the key checks before shipping a mobile screen covering layout safety, offline state, and performance.", mustInclude: ["offline", "layout", "performance"] },
+  "testing-qa": { area: "testing-qa", prompt: "Design a concise automated testing strategy balancing unit, integration, and edge-case assertions.", mustInclude: ["unit", "edge", "assert"] },
+  "search-rag": { area: "search-rag", prompt: "Describe a high-precision retrieval pipeline covering chunking, ranking, deduplication, and source grounding.", mustInclude: ["chunk", "rank", "source"] },
+  "ai-ml-llm": { area: "ai-ml-llm", prompt: "Outline how to evaluate an LLM workflow safely using prompt boundaries, schema validation, and baseline comparisons.", mustInclude: ["schema", "baseline", "evaluate"] },
+  "writing-marketing": { area: "writing-marketing", prompt: "Provide a practical checklist to draft, fact-check, optimize readability, and publish technical/SEO content.", mustInclude: ["seo", "readability", "publish"] },
+  "comms-productivity": { area: "comms-productivity", prompt: "Design a safe automation workflow connecting notifications, scheduling, retries, and approval gates.", mustInclude: ["retry", "approval", "workflow"] },
+  "finance-payments": { area: "finance-payments", prompt: "Outline essential safety checks for payment/billing automation covering idempotency, verification, and audit trails.", mustInclude: ["idempotency", "verify", "audit"] },
+};
+
+export function buildCategoryTask(name: string, categories: string[]): { area: string; prompt: string; mustInclude: string[] } {
+  for (const cat of categories) {
+    if (cat in CATEGORY_TASKS) {
+      const t = CATEGORY_TASKS[cat];
+      return { ...t, prompt: `${t.prompt} (Context: evaluating ${name}.)` };
+    }
+  }
+  return {
+    area: "general",
+    prompt: `Provide a concise, step-by-step execution plan and safety checklist for completing a real developer task using ${name}.`,
+    mustInclude: ["step", "verify", "error"],
+  };
+}
 
 export interface AiBinding {
   run: (model: string, input: Record<string, unknown>) => Promise<{ response?: string } | unknown>;
@@ -112,6 +152,7 @@ export async function runLiveAbEval(opts: {
   skillMarkdown: string;
   prompt: string;
   mustInclude: string[];
+  dailyCap?: number;
 }): Promise<{ ok: true; eval: LiveEvalRecord } | { ok: false; status: 429 | 503; message: string }> {
   const cleanPrompt = opts.prompt.trim().slice(0, 800);
   const mustClean = opts.mustInclude.map((s) => s.trim()).filter(Boolean).slice(0, 8);
@@ -130,7 +171,8 @@ export async function runLiveAbEval(opts: {
     .prepare("select count(*) as c from live_evals where created_at >= ?1")
     .bind(`${todayPrefix}T00:00:00.000Z`)
     .first<{ c: number }>();
-  if (Number(countRow?.c ?? 0) >= DAILY_UNCACHED_CAP) {
+  const effectiveCap = opts.dailyCap ?? DAILY_UNCACHED_CAP;
+  if (Number(countRow?.c ?? 0) >= effectiveCap) {
     return { ok: false, status: 429, message: "Daily live A/B test quota reached. Try cached results or queue a Docker sandbox run." };
   }
 
