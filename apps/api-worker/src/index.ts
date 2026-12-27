@@ -537,7 +537,7 @@ app.get("/v1/eval/live/:skillId", async (c) => {
 
 app.post("/v1/eval/live", async (c) => {
   if (!c.env.AI) {
-    return c.json({ error: { code: "ai_unavailable", message: "Cloudflare Workers AI binding is not configured." } }, 503);
+    return c.json({ error: { code: "ai_unavailable", message: "Live evaluation service is temporarily unavailable." } }, 503);
   }
   const parsed = liveEvalSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
@@ -605,7 +605,7 @@ app.post("/v1/eval/queue", async (c) => {
       deduplicated: job === null,
       job_id: job?.id ?? null,
       message: job
-        ? "Queued for isolated Docker sandbox benchmark on GitHub Actions (--network=none, zero secrets)."
+        ? "Queued for isolated sandbox verification."
         : "This commit is already queued or benchmarked.",
     },
     202,

@@ -7,7 +7,7 @@ export default function MethodologyPage() {
       <div className="comic-card lime-hero-surface p-6 sm:p-8 grid sm:grid-cols-12 gap-5 items-center">
         <div className="sm:col-span-8 space-y-2.5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border-2 border-[#111114] text-[11px] font-mono-code font-extrabold">
-            Ruleset v1.1.0
+            Ruleset v1.2.0
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#111114]">
             Methodology &amp; <span className="marker-white">limits</span>
@@ -32,7 +32,7 @@ export default function MethodologyPage() {
           <h2 className="text-lg font-extrabold text-[#111114]">1. Safety scoring (0–100)</h2>
         </div>
         <p className="text-sm font-medium text-[#26272e] leading-relaxed">
-          Every version is pinned to one exact commit SHA and extracted safely without executing code. Ruleset v1.1 skips
+          Every version is pinned to one exact commit SHA and extracted safely without executing code. Ruleset v1.2 skips
           code-only penalties inside <code className="font-mono-code font-bold bg-[#F4F6EE] px-1.5 py-0.5 rounded border border-[#111114]/25">tests/</code>,{" "}
           <code className="font-mono-code font-bold bg-[#F4F6EE] px-1.5 py-0.5 rounded border border-[#111114]/25">docs/</code>, and non-
           <code className="font-mono-code font-bold bg-[#F4F6EE] px-1.5 py-0.5 rounded border border-[#111114]/25">SKILL.md</code>{" "}

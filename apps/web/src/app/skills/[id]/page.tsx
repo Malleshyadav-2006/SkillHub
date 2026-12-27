@@ -198,7 +198,7 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
             </p>
             {ver.triage_label && (
               <p className="text-[10.5px] font-mono-code font-bold text-[#3a3e49]">
-                Triage: {ver.triage_label.replaceAll("_", " ")} · Model: {ver.triage_model || "auto"} · Findings remain fully visible below.
+                Automated review: {ver.triage_label.replaceAll("_", " ")} · Static findings remain fully visible below.
               </p>
             )}
           </div>

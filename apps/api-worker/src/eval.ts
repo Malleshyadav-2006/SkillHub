@@ -194,7 +194,7 @@ export async function runLiveAbEval(opts: {
     .first<{ c: number }>();
   const effectiveCap = opts.dailyCap ?? DAILY_UNCACHED_CAP;
   if (Number(countRow?.c ?? 0) >= effectiveCap) {
-    return { ok: false, status: 429, message: "Daily live A/B test quota reached. Try cached results or queue a Docker sandbox run." };
+    return { ok: false, status: 429, message: "Daily live A/B test quota reached. Try cached results or queue a sandbox check." };
   }
 
   const safeSkillDoc = neutralizeTag(opts.skillMarkdown.slice(0, MAX_SKILL_CHARS));
@@ -260,7 +260,7 @@ export async function runLiveAbEval(opts: {
     });
   } catch (err) {
     console.error(JSON.stringify({ level: "ERROR", event: "live_eval_ai_error", error: err instanceof Error ? err.message : String(err) }));
-    return { ok: false, status: 503, message: "Workers AI evaluation temporarily unavailable. Please retry in a moment." };
+    return { ok: false, status: 503, message: "Live evaluation temporarily unavailable. Please retry in a moment." };
   }
 
   const judged = extractJudgeObject(judgeRes, swapOrder);

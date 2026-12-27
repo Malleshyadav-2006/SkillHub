@@ -30,7 +30,7 @@ export function Navbar() {
             <span className="font-extrabold tracking-tight text-[17px] text-[#111114]">SkillHub</span>
             <span className="hidden md:inline-flex items-center gap-1.5 text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full bg-[#EFFFAD] border-2 border-[#111114] text-[#111114]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#111114] animate-pulse" />
-              v1.1
+              v1.2
             </span>
           </div>
         </Link>

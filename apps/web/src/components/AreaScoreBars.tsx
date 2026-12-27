@@ -18,7 +18,7 @@ export function AreaScoreBars({
         <div>
           <p className="text-[#111114] font-extrabold">No benchmark runs yet for this commit</p>
           <p className="text-xs text-[#4a4e58] font-medium mt-1 leading-relaxed">
-            Queue a batch evaluation via the Kaggle/Colab worker or add a{" "}
+            Queue an isolated sandbox check below or add a{" "}
             <code className="font-mono-code font-bold bg-[#EFFFAD] px-1.5 py-0.5 rounded border border-[#111114]/30 text-[#111114]">
               skillhub-tests.yaml
             </code>{" "}

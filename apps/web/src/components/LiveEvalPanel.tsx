@@ -141,7 +141,7 @@ export function LiveEvalPanel({
       });
       const data = (await res.json()) as { message?: string; error?: { message?: string } };
       if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
-      setQueueMsg(data.message || "Queued for Docker sandbox run.");
+      setQueueMsg(data.message || "Queued for isolated sandbox evaluation.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not queue sandbox run");
     } finally {
@@ -180,9 +180,9 @@ export function LiveEvalPanel({
             <h3 className="text-lg font-extrabold text-[#111114]">Live A/B Benchmark Lab</h3>
           </div>
           <p className="text-xs font-medium text-[#585d6b]">
-            Text/Markdown A/B comparison on Cloudflare Workers AI — <strong>without</strong> {skillName} vs <strong>with</strong> pinned{" "}
-            <code className="font-mono-code font-bold text-[#111114]">SKILL.md</code> (70B JSON-Schema blind judge). For real code execution, click{" "}
-            <strong>Queue Docker Sandbox</strong>.
+            Compares formatted responses <strong>without</strong> {skillName} vs <strong>with</strong> pinned{" "}
+            <code className="font-mono-code font-bold text-[#111114]">SKILL.md</code> using blind automated scoring. For isolated code checks, click{" "}
+            <strong>Queue Sandbox Check</strong>.
           </p>
         </div>
 
@@ -190,11 +190,11 @@ export function LiveEvalPanel({
           type="button"
           onClick={() => void queueSandbox()}
           disabled={queueing || grade === "red"}
-          title={grade === "red" ? "Red-grade repos are blocked from automated sandbox runs" : "Run air-gapped Docker container test"}
+          title={grade === "red" ? "Red-grade repos are blocked from automated sandbox checks" : "Run isolated sandbox verification"}
           className="comic-btn-white px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           <Box className="h-3.5 w-3.5 stroke-[2.5]" />
-          {queueing ? "Queueing..." : grade === "red" ? "Sandbox blocked (RED)" : "Queue Docker Sandbox"}
+          {queueing ? "Queueing..." : grade === "red" ? "Sandbox blocked (RED)" : "Queue Sandbox Check"}
         </button>
       </div>
 
@@ -249,7 +249,7 @@ export function LiveEvalPanel({
               )}
               <span className="font-medium text-[#1b1e24]">{activeEval.judge_reason}</span>
             </div>
-            <span className="text-[10.5px] font-mono-code text-[#4a4e58]">{activeEval.model.split("/").pop()}</span>
+            <span className="text-[10.5px] font-mono-code text-[#4a4e58]">Blind A/B check</span>
           </div>
 
           <div className="grid md:grid-cols-2 gap-3.5">

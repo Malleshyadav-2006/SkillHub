@@ -71,7 +71,7 @@ export default async function HomePage() {
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border-2 border-[#111114] shadow-[3px_3px_0_#111114] text-xs font-mono-code font-bold text-[#111114]">
               <span className="h-2 w-2 rounded-full bg-[#111114] animate-pulse" />
               <span className="tabular-nums">
-                {stats ? `${stats.total_skills.toLocaleString()} indexed` : "Live registry"} · Ruleset v1.1 · Auto-scanned 6h
+                {stats ? `${stats.total_skills.toLocaleString()} indexed` : "Live registry"} · Ruleset v1.2 · Auto-scanned 6h
               </span>
             </div>
 

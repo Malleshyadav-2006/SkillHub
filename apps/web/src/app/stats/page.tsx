@@ -31,7 +31,7 @@ export default async function StatsPage() {
       <div className="comic-card lime-hero-surface p-6 sm:p-8 grid md:grid-cols-12 gap-6 items-center">
         <div className="md:col-span-8 space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border-2 border-[#111114] text-[11px] font-mono-code font-extrabold">
-            Backend: {stats.backend} · Ruleset v1.1
+            Live Registry · Ruleset v1.2
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#111114] leading-tight">
             We scanned <span className="marker-white tabular-nums">{stats.total_skills.toLocaleString()}</span> skills &amp; MCP servers —{" "}
