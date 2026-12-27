@@ -61,3 +61,10 @@ def test_ruleset_v1_2_avoids_doc_comment_and_negation_false_positives(tmp_path: 
 
     res = scan_directory(repo)
     assert res.safety_grade == "green", f"Unexpected FP findings: {[f.rule_id for f in res.findings]}"
+
+
+def test_sandbox_worker_imports_cleanly() -> None:
+    import services.evaluator.sandbox_worker as sw
+
+    assert callable(sw.evaluate_repo_in_sandbox)
+    assert callable(sw.main)

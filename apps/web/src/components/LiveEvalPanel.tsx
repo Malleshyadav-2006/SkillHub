@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Box, CheckCircle2, FlaskConical, Play, ThumbsDown, ThumbsUp, Minus } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 import type { SafetyGrade } from "@/lib/types";
@@ -28,6 +30,37 @@ interface FeedbackStats {
   failed: number;
   total: number;
   success_rate: number | null;
+}
+
+function FormattedAnswer({ text }: { text: string }) {
+  return (
+    <div className="text-xs text-[#1f2229] leading-relaxed space-y-2 max-h-72 overflow-y-auto pr-1">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          h1: ({ children }) => <h4 className="font-extrabold text-sm text-[#111114]">{children}</h4>,
+          h2: ({ children }) => <h4 className="font-extrabold text-sm text-[#111114]">{children}</h4>,
+          h3: ({ children }) => <h5 className="font-extrabold text-xs text-[#111114]">{children}</h5>,
+          p: ({ children }) => <p className="font-medium">{children}</p>,
+          ul: ({ children }) => <ul className="list-disc pl-4 space-y-1 font-medium">{children}</ul>,
+          ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1 font-medium">{children}</ol>,
+          code: ({ className, children }) =>
+            className?.includes("language-") ? (
+              <code className="block font-mono-code text-[11px] bg-[#111114] text-[#EFFFAD] rounded-xl p-2.5 overflow-x-auto whitespace-pre">
+                {children}
+              </code>
+            ) : (
+              <code className="font-mono-code text-[11px] px-1 py-0.5 rounded bg-white border border-[#111114]/25">
+                {children}
+              </code>
+            ),
+          pre: ({ children }) => <div className="my-1.5">{children}</div>,
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
 }
 
 export function LiveEvalPanel({
@@ -147,8 +180,9 @@ export function LiveEvalPanel({
             <h3 className="text-lg font-extrabold text-[#111114]">Live A/B Benchmark Lab</h3>
           </div>
           <p className="text-xs font-medium text-[#585d6b]">
-            Runs Cloudflare Workers AI twice — <strong>without</strong> {skillName} vs <strong>with</strong> pinned{" "}
-            <code className="font-mono-code font-bold text-[#111114]">SKILL.md</code> (blind randomized judge, cached per prompt).
+            Text/Markdown A/B comparison on Cloudflare Workers AI — <strong>without</strong> {skillName} vs <strong>with</strong> pinned{" "}
+            <code className="font-mono-code font-bold text-[#111114]">SKILL.md</code> (70B JSON-Schema blind judge). For real code execution, click{" "}
+            <strong>Queue Docker Sandbox</strong>.
           </p>
         </div>
 
@@ -226,9 +260,7 @@ export function LiveEvalPanel({
                   {activeEval.baseline_score}/100 · {activeEval.baseline_ms}ms
                 </span>
               </div>
-              <pre className="whitespace-pre-wrap break-words text-xs font-sans text-[#26272e] max-h-60 overflow-y-auto leading-relaxed">
-                {activeEval.baseline_output}
-              </pre>
+              <FormattedAnswer text={activeEval.baseline_output} />
             </div>
 
             <div className="rounded-2xl border-2 border-[#111114] bg-[#EFFFAD]/45 p-4 space-y-2">
@@ -238,9 +270,7 @@ export function LiveEvalPanel({
                   {activeEval.with_skill_score}/100 · {activeEval.with_skill_ms}ms
                 </span>
               </div>
-              <pre className="whitespace-pre-wrap break-words text-xs font-sans text-[#1b1e24] max-h-60 overflow-y-auto leading-relaxed">
-                {activeEval.with_skill_output}
-              </pre>
+              <FormattedAnswer text={activeEval.with_skill_output} />
             </div>
           </div>
         </div>

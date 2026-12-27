@@ -25,7 +25,7 @@ from services.crawler.github_client import GitHubClient
 from services.crawler.safe_extract import safe_extract_tar
 from services.evaluator.checks import evaluate_all_checks
 from services.evaluator.scoring import aggregate_area_scores
-from services.evaluator.spec_parser import parse_author_tests
+from services.evaluator.spec_parser import load_tests_file
 
 SANDBOX_IMAGE = "skillhub-eval-sandbox:latest"
 _SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -62,7 +62,7 @@ def evaluate_repo_in_sandbox(repo_dir: Path, *, use_docker: bool = True) -> tupl
     run_records: list[dict[str, Any]] = []
 
     if author_file.is_file():
-        for spec in parse_author_tests(author_file):
+        for spec in load_tests_file(author_file):
             # Never execute untrusted author-supplied commands outside the Docker sandbox!
             safe_checks = [c for c in spec.checks if c.get("type") != "command_exit_code"]
             cmd_checks = [c for c in spec.checks if c.get("type") == "command_exit_code" and isinstance(c.get("command"), list)]
@@ -221,9 +221,13 @@ def run_auto_ai_batch(api_url: str, worker_token: str, count: int) -> int:
     url = f"{api_url.rstrip('/')}/v1/worker/auto-eval-next"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
     ran = 0
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=60.0) as client:
         for _ in range(count):
-            resp = client.post(url, headers=headers)
+            try:
+                resp = client.post(url, headers=headers)
+            except httpx.HTTPError as exc:
+                print(f"AUTO-AI WARN transient HTTP error: {exc}", file=sys.stderr)
+                continue
             if resp.status_code == 429:
                 print("AUTO-AI: daily quota reserve reached; stopping cleanly until 00:00 UTC.")
                 break
@@ -246,9 +250,13 @@ def run_auto_triage_batch(api_url: str, worker_token: str, count: int) -> int:
     url = f"{api_url.rstrip('/')}/v1/worker/auto-triage-next"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
     ran = 0
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=45.0) as client:
         for _ in range(count):
-            resp = client.post(url, headers=headers)
+            try:
+                resp = client.post(url, headers=headers)
+            except httpx.HTTPError as exc:
+                print(f"AUTO-TRIAGE WARN transient HTTP error: {exc}", file=sys.stderr)
+                continue
             if resp.status_code == 429:
                 print("AUTO-TRIAGE: daily cap reached; stopping cleanly until 00:00 UTC.")
                 break
@@ -269,14 +277,17 @@ def run_auto_triage_batch(api_url: str, worker_token: str, count: int) -> int:
 def queue_auto_sandbox_batch(api_url: str, worker_token: str, limit: int) -> int:
     url = f"{api_url.rstrip('/')}/v1/worker/auto-queue-sandbox"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=30.0) as client:
-        resp = client.post(url, headers=headers, json={"limit": limit})
-        if resp.status_code == 200:
-            data = resp.json()
-            print(f"AUTO-QUEUE SANDBOX: candidates={data.get('candidates')} queued={data.get('queued')}")
-            return int(data.get("queued", 0))
-        print(f"AUTO-QUEUE WARN HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
-        return 0
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(url, headers=headers, json={"limit": limit})
+            if resp.status_code == 200:
+                data = resp.json()
+                print(f"AUTO-QUEUE SANDBOX: candidates={data.get('candidates')} queued={data.get('queued')}")
+                return int(data.get("queued", 0))
+            print(f"AUTO-QUEUE WARN HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
+    except httpx.HTTPError as exc:
+        print(f"AUTO-QUEUE WARN transient HTTP error: {exc}", file=sys.stderr)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
