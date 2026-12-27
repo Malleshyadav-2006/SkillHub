@@ -43,6 +43,10 @@ export interface VersionRow {
   safety_grade: "green" | "yellow" | "red" | null;
   permissions: string;
   summary: string | null;
+  triage_label?: "likely_false_positive" | "needs_review" | "confirmed_risk" | null;
+  triage_reason?: string | null;
+  triage_model?: string | null;
+  triaged_at?: string | null;
   grade_regression: number;
   previous_grade: "green" | "yellow" | "red" | null;
   scanned_at: string | null;
@@ -183,6 +187,10 @@ function formatVersionSummary(ver: VersionRow, scores: ScoreRow[]) {
     permissions,
     permission_labels: permissionLabels,
     summary: ver.summary,
+    triage_label: ver.triage_label ?? null,
+    triage_reason: ver.triage_reason ?? null,
+    triage_model: ver.triage_model ?? null,
+    triaged_at: ver.triaged_at ?? null,
     scanned_at: ver.scanned_at,
     performance: {
       overall,

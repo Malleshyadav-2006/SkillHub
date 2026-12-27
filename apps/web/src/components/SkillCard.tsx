@@ -56,6 +56,22 @@ export function SkillCard({ skill }: { skill: SkillCardData }) {
         <GradeBadge grade={ver?.safety_grade} score={ver?.safety_score} />
       </div>
 
+      {ver?.triage_label && (
+        <div className="px-0.5">
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded-full border-[1.5px] border-[#111114] text-[10px] font-mono-code font-bold text-[#111114] ${
+              {
+                likely_false_positive: "bg-[#EFFFAD]",
+                confirmed_risk: "bg-[#FFD1DA]",
+                needs_review: "bg-[#FFF5B8]",
+              }[ver.triage_label]
+            }`}
+          >
+            AI Triage: {ver.triage_label.replaceAll("_", " ")}
+          </span>
+        </div>
+      )}
+
       <p className="text-[12.5px] leading-relaxed text-[#3a3e49] font-medium line-clamp-2 min-h-[2.45rem] px-0.5">
         {cleanSummary(ver?.summary, skill.description)}
       </p>

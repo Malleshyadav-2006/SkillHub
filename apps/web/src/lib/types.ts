@@ -60,6 +60,10 @@ export interface VersionSummary {
   permissions: Record<string, boolean>;
   permission_labels: string[];
   summary: string | null;
+  triage_label?: "likely_false_positive" | "needs_review" | "confirmed_risk" | null;
+  triage_reason?: string | null;
+  triage_model?: string | null;
+  triaged_at?: string | null;
   scanned_at: string | null;
   performance: {
     overall: number | null;

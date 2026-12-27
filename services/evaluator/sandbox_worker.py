@@ -241,6 +241,31 @@ def run_auto_ai_batch(api_url: str, worker_token: str, count: int) -> int:
     return ran
 
 
+def run_auto_triage_batch(api_url: str, worker_token: str, count: int) -> int:
+    """Automatically triage top-star yellow/red repos for false positives (quota-safe)."""
+    url = f"{api_url.rstrip('/')}/v1/worker/auto-triage-next"
+    headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
+    ran = 0
+    with httpx.Client(timeout=30.0) as client:
+        for _ in range(count):
+            resp = client.post(url, headers=headers)
+            if resp.status_code == 429:
+                print("AUTO-TRIAGE: daily cap reached; stopping cleanly until 00:00 UTC.")
+                break
+            if resp.status_code != 200:
+                print(f"AUTO-TRIAGE WARN HTTP {resp.status_code}: {resp.text[:200]}", file=sys.stderr)
+                break
+            data = resp.json()
+            if data.get("done"):
+                print(f"AUTO-TRIAGE: caught up ({data.get('reason')}).")
+                break
+            ran += 1
+            print(f"AUTO-TRIAGE {ran}/{count}: {data.get('source_id')} -> {data.get('triage_label')} ({data.get('triage_model')})")
+            time.sleep(1.0)
+    print(f"Auto-triage batch finished: ran={ran}")
+    return ran
+
+
 def queue_auto_sandbox_batch(api_url: str, worker_token: str, limit: int) -> int:
     url = f"{api_url.rstrip('/')}/v1/worker/auto-queue-sandbox"
     headers = {"Authorization": f"Bearer {worker_token}", "Content-Type": "application/json"}
@@ -258,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SkillHub isolated Docker sandbox evaluator")
     parser.add_argument("--api-url", default=os.getenv("SKILLHUB_API_URL", ""))
     parser.add_argument("--auto-eval-count", type=int, default=0, help="Run up to N automatic Workers AI A/B evals")
+    parser.add_argument("--auto-triage-count", type=int, default=0, help="Auto-triage up to N yellow/red repos for false positives")
     parser.add_argument("--auto-queue-count", type=int, default=0, help="Auto-enqueue up to N green/yellow repos for Docker sandbox")
     parser.add_argument("--max-jobs", type=int, default=20)
     parser.add_argument("--no-docker", action="store_true", help="Skip Docker isolation (for local dry tests only)")
@@ -266,6 +292,8 @@ def main(argv: list[str] | None = None) -> int:
     token = os.getenv("WORKER_API_TOKEN", "").strip()
     if not args.api_url or not token:
         parser.error("Set SKILLHUB_API_URL and WORKER_API_TOKEN.")
+    if args.auto_triage_count > 0:
+        run_auto_triage_batch(args.api_url, token, args.auto_triage_count)
     if args.auto_eval_count > 0:
         run_auto_ai_batch(args.api_url, token, args.auto_eval_count)
     if args.auto_queue_count > 0:

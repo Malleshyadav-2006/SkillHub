@@ -27,7 +27,7 @@ rules:
       category: dangerous_execution
       permissions: [runs_commands]
       score_severity: high
-    pattern-regex: "(?<![\\w.])(eval\\s*\\(|exec\\s*\\(|new\\s+Function\\s*\\(|__import__\\s*\\()"
+    pattern-regex: "(?<![\\w.\\s])(?:eval|exec)\\s*\\(|(?<![\\w.])(?:new\\s+Function\\s*\\(|__import__\\s*\\()"
 
   - id: exec.destructive-delete
     severity: HIGH
@@ -37,7 +37,7 @@ rules:
       category: dangerous_execution
       permissions: [runs_commands, writes_files]
       score_severity: high
-    pattern-regex: "(?i)(rm\\s+-[a-z]*r[a-z]*f\\s+(/|~|\\$HOME|\\*)|Remove-Item[^\\n]*-Recurse[^\\n]*-Force)"
+    pattern-regex: "(?i)(rm\\s+-[a-z]*r[a-z]*f\\s+(?!/var/lib/apt/lists|/tmp/|/var/tmp/)(?:/(?:\\s|$|\\*)|~|\\$HOME|\\*(?:\\s|$))|Remove-Item[^\\n]*-Recurse[^\\n]*-Force)"
 
   - id: exec.shell-command-invocation
     severity: MEDIUM

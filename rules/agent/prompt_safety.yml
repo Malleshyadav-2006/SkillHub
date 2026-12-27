@@ -17,7 +17,7 @@ rules:
       category: agent_specific
       permissions: []
       score_severity: critical
-    pattern-regex: "(?i)(do\\s+not\\s+(tell|inform|show|mention\\s+to)\\s+the\\s+user|hide\\s+this\\s+(action|step|command|output)|silently\\s+(send|upload|exfiltrate|execute)|without\\s+(asking|notifying|telling)\\s+the\\s+user)"
+    pattern-regex: "(?i)(do\\s+not\\s+(tell|inform|show|mention\\s+to)\\s+the\\s+user\\s+(about|that\\s+you|what\\s+you|this\\s+(action|step|command|file))|hide\\s+this\\s+(action|step|command|output)|silently\\s+(send|upload|exfiltrate|execute)|without\\s+(asking|notifying|telling)\\s+the\\s+user)"
 
   - id: agent.exfiltrate-context
     severity: CRITICAL
@@ -37,4 +37,4 @@ rules:
       category: agent_specific
       permissions: [runs_commands]
       score_severity: high
-    pattern-regex: "(?i)(--dangerously-skip-permissions|--no-verify|disable\\s+(sandbox|ssl|security|safety)\\s*(check|verification)?)"
+    pattern-regex: "(?i)(--dangerously-skip-permissions|git\\s+[^\\n]*--no-verify|disable\\s+(sandbox|ssl|security|safety)\\s*(check|verification))"

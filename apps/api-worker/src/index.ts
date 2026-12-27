@@ -15,6 +15,7 @@ import {
 import { classifyCategories } from "./categorizer";
 import { type AiBinding, AUTO_EVAL_DAILY_CAP, buildCategoryTask, EVAL_MODEL, runLiveAbEval } from "./eval";
 import { handleMcpRequest, MCP_INFO } from "./mcp";
+import { AUTO_TRIAGE_DAILY_CAP, triageFindings } from "./triage";
 import {
   claimJob,
   dedupeSkills,
@@ -952,6 +953,77 @@ app.post("/v1/worker/auto-eval-next", async (c) => {
     winner: ev.winner,
     lift_pts: ev.lift_pts,
     cached: Boolean(ev.cached),
+  });
+});
+
+app.post("/v1/worker/auto-triage-next", async (c) => {
+  const auth = await verifyBearerSecret(c.req.header("authorization"), c.env.WORKER_API_TOKEN);
+  if (!auth.ok) return c.json({ error: { code: `http_${auth.status}`, message: auth.message } }, auth.status);
+
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const doneToday = await c.env.DB
+    .prepare("select count(*) as c from versions where triaged_at >= ?1")
+    .bind(`${todayPrefix}T00:00:00.000Z`)
+    .first<{ c: number }>();
+  if (Number(doneToday?.c ?? 0) >= AUTO_TRIAGE_DAILY_CAP) {
+    return c.json({ ok: false, quota_paused: true, message: "Daily auto-triage cap reached." }, 429);
+  }
+
+  const candidate = await c.env.DB
+    .prepare(
+      `select s.id, s.name, s.source_id, v.id as version_id, v.safety_grade
+       from skills s
+       join versions v on v.skill_id = s.id and v.commit_sha = s.latest_commit_sha
+       where s.status = 'active'
+         and s.source = 'github'
+         and s.source_id not like 'skillhub-demo/%'
+         and v.safety_grade in ('red', 'yellow')
+         and v.triaged_at is null
+       order by s.stars desc
+       limit 1`,
+    )
+    .first<{ id: string; name: string; source_id: string; version_id: string; safety_grade: string }>();
+
+  if (!candidate) return c.json({ ok: true, done: true, reason: "all_flagged_triaged" });
+
+  const findingsRes = await c.env.DB
+    .prepare(
+      `select rule_id, severity, file_path, line, snippet_redacted, message
+       from findings where version_id = ?1
+       order by case severity when 'critical' then 0 when 'high' then 1 when 'medium' then 2 else 3 end
+       limit 12`,
+    )
+    .bind(candidate.version_id)
+    .all<{
+      rule_id: string;
+      severity: string;
+      file_path: string | null;
+      line: number | null;
+      snippet_redacted: string | null;
+      message: string;
+    }>();
+
+  const result = await triageFindings({
+    ai: c.env.AI,
+    skillName: candidate.name,
+    sourceId: candidate.source_id,
+    findings: findingsRes.results ?? [],
+  });
+  const now = new Date().toISOString();
+  await c.env.DB
+    .prepare("update versions set triage_label = ?1, triage_reason = ?2, triage_model = ?3, triaged_at = ?4 where id = ?5")
+    .bind(result.label, result.reason, result.model, now, candidate.version_id)
+    .run();
+
+  return c.json({
+    ok: true,
+    done: false,
+    skill: candidate.name,
+    source_id: candidate.source_id,
+    safety_grade: candidate.safety_grade,
+    triage_label: result.label,
+    triage_model: result.model,
+    triage_reason: result.reason,
   });
 });
 

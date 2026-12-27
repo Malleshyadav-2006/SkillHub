@@ -180,14 +180,27 @@ export default async function SkillDetailPage({ params }: { params: Promise<{ id
       </section>
 
       {ver?.safety_grade === "red" && (
-        <div className="comic-card-sm bg-[#FFD1DA] p-4 sm:p-5 flex items-start gap-3 text-sm text-[#111114]">
+        <div
+          className={`comic-card-sm p-4 sm:p-5 flex items-start gap-3 text-sm text-[#111114] ${
+            ver.triage_label === "likely_false_positive" ? "bg-[#EFFFAD]" : "bg-[#FFD1DA]"
+          }`}
+        >
           <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 stroke-[2.5]" />
-          <div>
-            <p className="font-extrabold">Flagged with critical or high-severity static signals</p>
-            <p className="text-xs font-medium mt-0.5 leading-relaxed">
-              SkillHub reports automated rule evidence, not verdicts. The CLI and hosted MCP server exclude red-grade
-              versions from recommendations by default.
+          <div className="space-y-1">
+            <p className="font-extrabold">
+              {ver.triage_label === "likely_false_positive"
+                ? "Static red flag — AI triage indicates likely false positive"
+                : "Flagged with critical or high-severity static signals"}
             </p>
+            <p className="text-xs font-medium leading-relaxed">
+              {ver.triage_reason ||
+                "SkillHub reports automated rule evidence, not verdicts. The CLI and hosted MCP server exclude red-grade versions from recommendations by default."}
+            </p>
+            {ver.triage_label && (
+              <p className="text-[10.5px] font-mono-code font-bold text-[#3a3e49]">
+                Triage: {ver.triage_label.replaceAll("_", " ")} · Model: {ver.triage_model || "auto"} · Findings remain fully visible below.
+              </p>
+            )}
           </div>
         </div>
       )}

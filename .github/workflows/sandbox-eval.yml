@@ -48,6 +48,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.CRAWLER_GITHUB_TOKEN || github.token }}
         run: |
           python -m services.evaluator.sandbox_worker \
+            --auto-triage-count 10 \
             --auto-eval-count "${{ inputs.auto_eval_count || '15' }}" \
             --auto-queue-count "${{ inputs.max_jobs || '20' }}" \
             --max-jobs "${{ inputs.max_jobs || '20' }}"

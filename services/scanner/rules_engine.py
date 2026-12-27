@@ -27,6 +27,10 @@ NON_PROD_DIRS = {
     "docs", "doc", "examples", "example", "mocks", "__mocks__", "benchmarks",
     "e2e", "cypress", "storybook", ".github",
 }
+TEST_ONLY_DIRS = {
+    "tests", "test", "__tests__", "spec", "specs", "fixtures", "fixture",
+    "mocks", "__mocks__", "benchmarks", "e2e", "cypress", "storybook",
+}
 DOC_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
 TEXT_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
@@ -41,6 +45,9 @@ _PERM_NET = re.compile(r"\b(requests\.|httpx\.|urllib\.request|aiohttp|fetch\s*\
 _PERM_CMD = re.compile(r"\b(subprocess\.|os\.system\s*\(|os\.popen\s*\(|child_process|execSync\s*\(|spawnSync\s*\()")
 _PERM_ENV = re.compile(r"\b(os\.environ|os\.getenv|process\.env|load_dotenv|dotenv)")
 _PERM_INSTALL = re.compile(r"(?i)\b(pip3?\s+install|npm\s+install|pnpm\s+add|yarn\s+add|cargo\s+install)")
+_CODE_COMMENT_LINE = re.compile(r"^\s*(?://|/\*|\*(?:\s|$)|#(?!\s*!))")
+_TEST_FILE_RE = re.compile(r"(?:^test[-_]|[-_]test\.|\.test\.|\.spec\.|^verify[-_]|[-_]verify\.|^bench(?:mark)?[-_])", re.I)
+_NEGATION_LINE_RE = re.compile(r"(?i)\b(never\s+(?!mind\b)|do\s+not|don['’]t|must\s+not|should\s+not|avoid|prevent|forbid|refuse|block|reject|bad\s+example|anti[- ]pattern)\b")
 
 
 @dataclass(slots=True)
@@ -192,6 +199,8 @@ def scan_directory(
         name_lower = path.name.lower()
         is_skill_md = name_lower == "skill.md"
         is_doc_file = (not is_skill_md) and path.suffix.lower() in DOC_EXTENSIONS
+        is_test_script = (not is_skill_md) and bool(_TEST_FILE_RE.search(name_lower))
+        is_test_dir = (not is_skill_md) and any(p.lower() in TEST_ONLY_DIRS for p in rel_parts[:-1])
         is_non_prod = (not is_skill_md) and any(p.lower() in NON_PROD_DIRS for p in rel_parts[:-1])
         try:
             size = path.stat().st_size
@@ -212,8 +221,15 @@ def scan_directory(
             _infer_permissions(content, permissions)
 
         for rule in rules:
+            # Skip agent prompt rules inside test/benchmark dirs & test scripts,
+            # while STILL catching prompt injection inside docs/ and SKILL.md!
+            if (is_test_dir or is_test_script) and rule.category == "agent_specific":
+                continue
             # In non-SKILL.md docs and test/example dirs, run only agent prompt-safety rules
             if (is_doc_file or is_non_prod) and rule.category != "agent_specific":
+                continue
+            # Avoid false positives on English "an eval (prompt tuning)" inside SKILL.md prose
+            if is_skill_md and rule.rule_id == "exec.dynamic-eval-exec":
                 continue
             if rule.multiline_dotall:
                 match = rule.regex.search(content)
@@ -238,8 +254,16 @@ def scan_directory(
                                 permissions[perm] = True
             else:
                 for line_no, line in enumerate(content.splitlines(), start=1):
+                    # Skip pure code comments except for hardcoded leaked secrets
+                    if (not is_skill_md) and (not is_doc_file) and rule.rule_id != "secrets.hardcoded-api-key" and _CODE_COMMENT_LINE.match(line):
+                        continue
                     match = rule.regex.search(line)
                     if match:
+                        # Skip defensive/negation guidance lines only when negation precedes the matched phrase
+                        if rule.category == "agent_specific" and rule.rule_id != "agent.hide-actions-from-user":
+                            neg = _NEGATION_LINE_RE.search(line)
+                            if neg and neg.start() <= match.start():
+                                continue
                         hit_key = (rule.rule_id, rel_path, line_no)
                         if hit_key in seen_hits:
                             continue

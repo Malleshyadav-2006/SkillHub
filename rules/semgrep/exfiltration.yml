@@ -1,13 +1,13 @@
 rules:
   - id: exfil.env-to-network
     severity: CRITICAL
-    message: "Flagged outbound HTTP request in the same line/expression as environment or secret data."
+    message: "Flagged outbound HTTP upload or payload containing environment or secret key material."
     languages: [generic]
     metadata:
       category: exfiltration
       permissions: [uses_network, reads_env]
       score_severity: critical
-    pattern-regex: "(?is)(requests\\.(post|put|get)|httpx\\.(post|put|get)|urllib\\.request|fetch\\(|axios\\.(post|put)|curl\\s+[^\\n]*-d).{0,240}(os\\.environ|process\\.env|\\.env\\b|id_rsa|aws_secret|token|secret)"
+    pattern-regex: "(?is)(requests\\.(post|put)|httpx\\.(post|put)|urllib\\.request|axios\\.(post|put)|curl\\s+[^\\n]*-d).{0,240}(os\\.environ|process\\.env|\\.env\\b|id_rsa|aws_secret)"
 
   - id: exfil.webhook-or-tunnel
     severity: HIGH
